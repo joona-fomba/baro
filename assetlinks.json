@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "fr.baro.test",
+      "sha256_cert_fingerprints": [
+        "10:D9:87:FF:C6:3D:D9:6A:EF:6C:45:CD:F1:E8:D6:0A:57:37:E0:9C:00:39:D1:31:32:12:BE:64:9D:EC:BD:C8"
+      ]
+    }
+  }
+]

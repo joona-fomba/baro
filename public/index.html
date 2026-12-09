@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baro</title>
+  <meta name="theme-color" content="#4527a0">
+  <script src="/theme.js"></script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Baro">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Connexion / inscription -->
+<section id="auth" class="auth hidden">
+  <div class="auth-card">
+    <img class="logo" src="/icon.svg" alt="">
+    <h1>Baro</h1>
+    <p class="muted">Discute, partage et appelle tes amis.</p>
+    <div class="seg">
+      <button type="button" data-mode="login" class="active">Connexion</button>
+      <button type="button" data-mode="register">Inscription</button>
+    </div>
+    <form id="authForm">
+      <input name="username" placeholder="Pseudo" autocomplete="username" required>
+      <input name="password" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
+      <input name="invite" placeholder="Code d'invitation" autocomplete="off" class="hidden">
+      <label id="termsRow" class="terms hidden"><input type="checkbox" name="terms"> J'accepte les <a href="/conditions" target="_blank" rel="noopener">conditions d'utilisation</a> et la <a href="/confidentialite" target="_blank" rel="noopener">politique de confidentialité</a></label>
+      <button type="submit" class="primary" id="authSubmit">Se connecter</button>
+      <p id="authError" class="error"></p>
+    </form>
+    <p class="legal-links"><a href="/confidentialite" target="_blank" rel="noopener">Confidentialité</a> · <a href="/conditions" target="_blank" rel="noopener">Conditions</a></p>
+  </div>
+</section>
+
+<!-- Application -->
+<section id="app" class="app hidden">
+  <aside class="sidebar">
+    <header class="side-head">
+      <div class="me" id="meBox"></div>
+      <div class="menu-wrap">
+        <button type="button" id="menuBtn" class="icon-btn" title="Menu">⋮</button>
+        <div id="menu" class="menu hidden">
+          <button type="button" id="modBtn" class="hidden">Modération <span id="modBadge" class="badge hidden"></span></button>
+          <button type="button" id="pushToggle" class="hidden">Activer les notifications</button>
+          <button type="button" id="starredBtn">⭐ Messages favoris</button>
+          <button type="button" id="themeBtn">🌙 Thème</button>
+          <button type="button" id="lockBtn">🔐 Verrouillage</button>
+          <button type="button" id="devicesBtn">🔒 Mes appareils</button>
+          <button type="button" id="phoneBtn">📱 Ouvrir sur mon téléphone</button>
+          <button type="button" id="testCallsBtn">📶 Tester les appels</button>
+          <button type="button" id="changeAvatar">Changer ma photo</button>
+          <button type="button" id="logoutBtn">Se déconnecter</button>
+          <button type="button" id="deleteAccount" class="danger">Supprimer mon compte</button>
+        </div>
+      </div>
+    </header>
+    <div id="pushBanner" class="push-banner hidden">
+      <span>🔔 Sois prévenu des nouveaux messages, même quand Baro est fermé.</span>
+      <div class="push-banner-actions">
+        <button type="button" id="pushBannerOn" class="small-btn">Activer</button>
+        <button type="button" id="pushBannerClose" class="icon-btn" title="Plus tard">✕</button>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button type="button" data-tab="chats" class="active">Discussions</button>
+      <button type="button" data-tab="status">Statuts</button>
+      <button type="button" data-tab="friends">Amis <span id="reqBadge" class="badge hidden"></span></button>
+    </nav>
+    <div id="tab-chats" class="tab-panel"></div>
+    <div id="tab-status" class="tab-panel hidden"></div>
+    <div id="tab-friends" class="tab-panel hidden">
+      <div class="search"><input id="searchInput" placeholder="Rechercher un pseudo…" autocomplete="off"></div>
+      <div id="searchResults"></div>
+      <div id="friendLists"></div>
+    </div>
+  </aside>
+
+  <main class="chat">
+    <div class="empty" id="chatEmpty">
+      <img class="logo big" src="/icon.svg" alt="">
+      <h2>Baro</h2>
+      <p class="muted">Choisis une discussion, ou ajoute des amis dans l'onglet « Amis ».</p>
+    </div>
+    <div id="chatView" class="chat-view hidden">
+      <header class="chat-head">
+        <button type="button" id="backBtn" class="icon-btn back" title="Retour">←</button>
+        <div id="chatPeer" class="peer" title="Infos"></div>
+        <button type="button" id="msgSearchBtn" class="icon-btn" title="Rechercher dans la discussion">🔍</button>
+        <button type="button" id="callBtn" class="icon-btn" title="Appel vidéo">📹</button>
+        <button type="button" id="chatMenuBtn" class="icon-btn" title="Options">⋮</button>
+      </header>
+      <div id="msgSearchBar" class="search-bar hidden">
+        <input id="msgSearchInput" type="search" placeholder="Rechercher dans la discussion" autocomplete="off" enterkeyhint="search">
+        <span id="msgSearchCount" class="search-count"></span>
+        <button type="button" id="msgSearchUp" class="icon-btn small" title="Résultat précédent (plus ancien)">▲</button>
+        <button type="button" id="msgSearchDown" class="icon-btn small" title="Résultat suivant (plus récent)">▼</button>
+        <button type="button" id="msgSearchClose" class="icon-btn small" title="Fermer la recherche">✕</button>
+      </div>
+      <div id="gcallBanner" class="gcall-banner hidden"></div>
+      <div id="pinBar" class="pin-bar hidden"></div>
+      <div id="messages" class="messages"></div>
+      <div id="schedBar" class="sched-bar hidden"></div>
+      <div id="replyBar" class="reply-bar hidden"></div>
+      <div id="mentionBox" class="mention-box hidden"></div>
+      <form id="composer" class="composer">
+        <button type="button" id="attachBtn" class="icon-btn" title="Joindre une photo, une vidéo, un document ou ta position">📎</button>
+        <input id="msgInput" placeholder="Écris un message" autocomplete="off" maxlength="2000">
+        <div class="rec-bar">
+          <button type="button" id="recCancel" class="icon-btn" title="Annuler l'enregistrement">🗑️</button>
+          <span class="rec-dot"></span>
+          <span id="recTime">0:00</span>
+          <span class="muted">Enregistrement…</span>
+        </div>
+        <button type="submit" id="sendBtn" class="send mic" title="Enregistrer un message vocal">🎤</button>
+      </form>
+    </div>
+  </main>
+</section>
+
+<!-- Lecteur de statuts -->
+<div id="statusViewer" class="overlay story hidden">
+  <div class="bars" id="storyBars"></div>
+  <header class="story-head">
+    <div id="storyAuthor" class="peer"></div>
+    <div class="story-actions">
+      <button type="button" id="storyDelete" class="icon-btn hidden" title="Supprimer">🗑</button>
+      <button type="button" id="storyClose" class="icon-btn" title="Fermer">✕</button>
+    </div>
+  </header>
+  <div id="storyContent" class="story-content"></div>
+  <div id="storyFooter" class="story-footer"></div>
+  <button type="button" class="story-nav prev" id="storyPrev" aria-label="Précédent"></button>
+  <button type="button" class="story-nav next" id="storyNext" aria-label="Suivant"></button>
+</div>
+
+<!-- Création de statut -->
+<div id="statusComposer" class="overlay compose hidden">
+  <header class="story-head">
+    <button type="button" id="composeClose" class="icon-btn" title="Annuler">✕</button>
+    <div class="story-actions">
+      <button type="button" id="composeColor" class="icon-btn" title="Changer la couleur">🎨</button>
+      <button type="button" id="composePhoto" class="icon-btn" title="Ajouter une photo">🖼</button>
+    </div>
+  </header>
+  <div class="compose-body" id="composeBody">
+    <img id="composeImg" class="hidden" alt="">
+    <textarea id="composeText" maxlength="500" placeholder="Écris un statut…"></textarea>
+  </div>
+  <div class="compose-foot"><button type="button" id="composePublish" class="primary">Publier (visible 24 h)</button></div>
+</div>
+
+<!-- Appel vidéo -->
+<div id="callOverlay" class="overlay call hidden">
+  <video id="remoteVideo" autoplay playsinline></video>
+  <video id="localVideo" autoplay playsinline muted></video>
+  <div class="call-info" id="callInfo"></div>
+  <div class="call-actions">
+    <button type="button" id="toggleMic" class="round" title="Micro">🎙</button>
+    <button type="button" id="toggleCam" class="round" title="Caméra">📷</button>
+    <button type="button" id="acceptCall" class="round accept hidden" title="Décrocher">📞</button>
+    <button type="button" id="hangupBtn" class="round hangup" title="Raccrocher">✕</button>
+  </div>
+</div>
+
+<!-- Appel vidéo de groupe -->
+<div id="groupCall" class="overlay gcall hidden">
+  <header class="gcall-head" id="gcallTitle"></header>
+  <div id="gcallGrid" class="gcall-grid"></div>
+  <div class="gcall-actions">
+    <button type="button" id="gcMic" class="round" title="Micro">🎙</button>
+    <button type="button" id="gcCam" class="round" title="Caméra">📷</button>
+    <button type="button" id="gcLeave" class="round hangup" title="Quitter l'appel">✕</button>
+  </div>
+</div>
+
+<!-- Sonnerie d'un appel de groupe -->
+<div id="gcallRing" class="gcall-ring hidden"></div>
+
+<!-- Fenêtre modale (nouveau groupe, infos du groupe) -->
+<div id="modal" class="modal hidden">
+  <div class="modal-card" id="modalCard"></div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+<input type="file" id="mediaInput" accept="image/*,video/*" hidden>
+<input type="file" id="docInput" hidden>
+<div id="lockScreen" class="lock hidden" role="dialog" aria-modal="true" aria-label="Baro est verrouillé">
+  <div class="lock-box">
+    <div class="lock-logo">🔐</div>
+    <h2>Baro est verrouillé</h2>
+    <p id="lockMsg" class="lock-msg">Entre ton code</p>
+    <div id="lockDots" class="lock-dots"></div>
+    <div id="lockPad" class="lock-pad"></div>
+    <button type="button" id="lockBio" class="lock-link hidden">👆 Utiliser l'empreinte ou le visage</button>
+    <button type="button" id="lockForgot" class="lock-link">Code oublié ?</button>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

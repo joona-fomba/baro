@@ -1,0 +1,8 @@
+{
+  "urls": [
+    "turn:turn.ton-domaine.fr:3478?transport=udp",
+    "turn:turn.ton-domaine.fr:3478?transport=tcp",
+    "turns:turn.ton-domaine.fr:5349?transport=tcp"
+  ],
+  "secret": "le-meme-secret-que-static-auth-secret-dans-coturn"
+}

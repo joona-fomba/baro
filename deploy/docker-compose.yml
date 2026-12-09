@@ -1,0 +1,54 @@
+# Baro en ligne : l'application + Caddy (HTTPS automatique) + coturn (relais pour les appels).
+# Les réglages (domaine, secret…) sont dans .env, créé par installer.sh.
+name: papote
+
+services:
+  papote:
+    build: ..
+    restart: unless-stopped
+    logging: &logs # journaux limités (ils contiennent des adresses IP) : 3 fichiers de 10 Mo
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file: .env
+    environment:
+      PUBLIC_URL: "https://${DOMAIN}"
+      TRUST_PROXY: "1"
+      HTTPS: "0"
+      TURN_URLS: "turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp"
+    volumes:
+      - papote-data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    logging: *logs
+    depends_on:
+      - papote
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  coturn:
+    image: coturn/coturn
+    restart: unless-stopped
+    logging: *logs
+    network_mode: host # nécessaire pour la plage de ports du relais
+    command: ["-c", "/etc/coturn/turnserver.conf"] # uniquement notre configuration
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+volumes:
+  papote-data:
+  caddy-data:
+  caddy-config:

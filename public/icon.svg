@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="baroFond" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b3cc4"/>
+      <stop offset="1" stop-color="#2f80ed"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#baroFond)"/>
+  <path d="M256 112c-88 0-160 58-160 132 0 40 21 76 56 100l-14 62 66-36c16 4 34 6 52 6 88 0 160-58 160-132s-72-132-160-132z" fill="#fff"/>
+  <!-- La lettre B de Baro (dessinée, sans police) -->
+  <path fill-rule="evenodd" fill="#4a5fd8" transform="translate(196 171) scale(0.5769230769230769)" d="M0 0H118C170 0 196 28 196 64C196 92 180 112 156 120C188 128 208 152 208 186C208 228 178 260 122 260H0ZM56 46H110C129 46 138 56 138 69C138 82 129 92 110 92H56ZM56 136H118C141 136 152 150 152 175C152 200 141 214 118 214H56Z"/>
+</svg>

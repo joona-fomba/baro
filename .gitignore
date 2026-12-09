@@ -1,0 +1,14 @@
+# Ne jamais envoyer sur GitHub :
+# - les données (comptes, messages, photos, certificat local et sa clé privée)
+data/
+# - la clé de signature de l'appli Android et les fichiers fabriqués
+android/cle/
+android/sortie/
+android/projet/
+android/projet-test/
+# - les réglages secrets du serveur
+.env
+deploy/.env
+# - les modules (réinstallés par l'hébergeur)
+node_modules/
+*.log
