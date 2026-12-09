@@ -79,6 +79,21 @@ Ce n'est pas une synchronisation : ce qui est écrit en ligne n'est pas recopié
 - Une fois `ADMINS` défini, ce n'est plus le premier compte créé qui devient modérateur, mais seulement les pseudos listés.
 - Sur le téléphone, ajoute Baro à l'écran d'accueil (menu du navigateur → « Ajouter à l'écran d'accueil ») : il s'ouvre alors comme une appli. Sur iPhone, c'est obligatoire pour recevoir les notifications.
 
+## Mettre Baro en ligne gratuitement (Render + Supabase)
+
+Sans serveur à louer : Baro tourne sur **Render** (offre gratuite) et range ses données dans **Supabase Storage** (offre gratuite). Render efface son disque à chaque redémarrage : Baro recharge alors sa base depuis Supabase (`cloud-start.js`), et chaque photo ou modification y est recopiée (`cloud-storage.js`).
+
+1. **Supabase** : crée un projet (région Europe), puis note la **Project URL** (Project Settings → Data API) et une **clé secrète** `sb_secret_…` (Project Settings → API Keys). Lance `verifier-supabase.cmd` pour tester ces deux valeurs depuis ton PC. Le bucket privé `baro` est créé tout seul.
+2. **GitHub** : envoie le dossier `chat-app` dans un dépôt **privé** (le fichier `.gitignore` exclut tes données et la clé de l'appli Android).
+3. **Render** : New → **Blueprint** → choisis le dépôt. Render lit `render.yaml` et te demande `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `CONTACT_EMAIL` et `INVITE_CODE` (facultatif). L'adresse publique (`https://baro-xxxx.onrender.com`) est détectée toute seule.
+4. Chaque envoi sur GitHub met Baro à jour automatiquement.
+
+Limites de l'offre gratuite :
+- Baro **s'endort après 15 min sans visite** : la première ouverture suivante prend environ une minute. Les messages programmés attendent son réveil.
+- Supabase gratuit : 1 Go de fichiers, et le projet est **mis en pause après 7 jours sans activité**. Il faut alors le relancer depuis le tableau de bord Supabase (Restore project). Tant qu'il est en pause, Baro refuse de démarrer plutôt que de repartir d'une base vide.
+- Pas de relais TURN : les appels entre deux réseaux très fermés (certains réseaux d'entreprise ou 4G) peuvent ne pas aboutir.
+- La clé secrète Supabase donne tous les droits sur le projet : mets-la seulement dans Render, jamais dans le code ni dans un message.
+
 ## Application Android et Play Store
 
 `creer-apk.cmd` fabrique l'application Android, un `.apk` et un `.aab`, dans `android\sortie\`. Elle ouvre Baro en ligne en plein écran, comme une vraie appli. Le guide complet de la publication est dans [PLAY-STORE.md](PLAY-STORE.md).
