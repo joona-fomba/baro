@@ -16,10 +16,10 @@ services:
       # Render passe par un relais : on lit l'adresse IP du visiteur qu'il transmet (anti-spam)
       - key: TRUST_PROXY
         value: "1"
-      # Projet Supabase (celui de JOONA ; Baro y utilise seulement son bucket privé « baro »).
+      # Projet Supabase de Baro (Baro y utilise seulement son bucket privé « baro »).
       # Clé secrète : Project Settings → API Keys → Secret keys (sb_secret_…)
       - key: SUPABASE_URL
-        value: https://igxfclfqiqdxomfwfcva.supabase.co
+        value: https://zufzyzjpnpjqorejwbcf.supabase.co
       - key: SUPABASE_SECRET_KEY
         sync: false
       # Adresse de contact affichée dans la politique de confidentialité (exigée par le Play Store)
