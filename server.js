@@ -15,7 +15,16 @@ const webpush = require('web-push');
 const fs = require('fs');
 const path = require('path');
 const cloud = require('./cloud-storage'); // copie des données dans Supabase (voir cloud-start.js)
-if (cloud.enabled && !cloud.ready()) console.warn('⚠️  Variables Supabase présentes mais Baro lancé sans cloud-start.js : rien ne sera copié dans Supabase.');
+// Lancé par « node server.js » avec les variables Supabase : on passe d'abord par cloud-start.js,
+// qui rapatrie les données puis relance ce fichier.
+if (cloud.enabled && !cloud.ready()) {
+  require('./cloud-start');
+  return;
+}
+if (process.env.RENDER && !cloud.enabled) {
+  console.warn('⚠️  Hébergé sur Render SANS Supabase : comptes, messages et photos seront effacés à chaque mise en veille.');
+  console.warn('   Ajoute SUPABASE_URL et SUPABASE_SECRET_KEY dans Render → Environment.');
+}
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -1859,6 +1868,7 @@ server.listen(PORT, () => {
   console.log(`Baro est lancé sur ${PUBLIC_URL || `http://localhost:${PORT}`}`);
   if (INVITE_CODE) console.log("Inscription : code d'invitation demandé");
   console.log(describeTurn(turn.cfg));
+  if (cloud.ready()) console.log(`☁️  Données gardées dans Supabase (bucket « ${cloud.BUCKET} »)`);
   if (!tlsInfo) return;
   // Le même Socket.IO sert aussi les connexions HTTPS (téléphones)
   const httpsServer = https.createServer({ key: tlsInfo.key, cert: tlsInfo.cert }, app);

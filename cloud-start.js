@@ -17,5 +17,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
       process.exit(1);
     }
   }
+  // (si server.js a été lancé directement, il est rechargé maintenant que les données sont là)
+  delete require.cache[require.resolve('./server')];
   require('./server');
 })();
