@@ -61,7 +61,8 @@ const testMode = args.includes('--test');
 const playIdx = args.indexOf('--empreinte-play');
 const playPrint = playIdx >= 0 ? String(args[playIdx + 1] || '').toUpperCase() : null;
 const pkgIdx = args.indexOf('--package');
-let domain = args.find((a, i) => !a.startsWith('--') && i !== playIdx + 1 && i !== pkgIdx + 1);
+// (les valeurs qui suivent --empreinte-play et --package ne sont pas l'adresse)
+let domain = args.find((a, i) => !a.startsWith('--') && !(playIdx >= 0 && i === playIdx + 1) && !(pkgIdx >= 0 && i === pkgIdx + 1));
 if (playIdx >= 0 && !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(playPrint))
   fail("Empreinte du Play Store invalide. Copie-la depuis Play Console → ton appli → Tester et publier → Intégrité de l'appli → Clé de signature d'appli → Empreinte du certificat SHA-256.");
 
