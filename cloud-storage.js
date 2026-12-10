@@ -51,7 +51,7 @@ async function call(url, opts = {}, tries = 4) {
 async function failure(r, what) {
   let detail = '';
   try { detail = (await r.text()).slice(0, 200); } catch {}
-  if (r.status === 401 || r.status === 403 || /signature|invalid.*key|jwt/i.test(detail))
+  if (r.status === 401 || r.status === 403 || /signature|invalid.*key|jwt|authorization/i.test(detail))
     return new Error(`${what} : clé Supabase refusée (vérifie SUPABASE_SECRET_KEY) — ${detail}`);
   return new Error(`${what} : Supabase a répondu ${r.status} — ${detail}`);
 }
@@ -122,6 +122,7 @@ async function list(prefix) {
 // Démarrage : rapatrie la base et les clés de notification. En cas de doute, on s'arrête
 // plutôt que de démarrer avec une base vide qui écraserait la vraie.
 async function hydrate(dir) {
+  if (!/^(sb_secret_|eyJ)/.test(KEY)) throw new Error(`SUPABASE_SECRET_KEY ne ressemble pas à une clé secrète Supabase (elle doit commencer par sb_secret_, ici elle commence par « ${KEY.slice(0, 6)}… »)`);
   fs.mkdirSync(path.join(dir, 'uploads'), { recursive: true });
   const bucket = await ensureBucket();
   const found = [];
