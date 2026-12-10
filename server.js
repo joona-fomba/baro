@@ -578,7 +578,8 @@ const app = express();
 const server = http.createServer(app);
 // Derrière un proxy (Nginx, hébergeur…), mets TRUST_PROXY=1 pour lire la vraie adresse IP des visiteurs
 // (un seul intermédiaire de confiance : l'adresse qu'il transmet est celle du visiteur, impossible à falsifier)
-app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
+// (sur Render, toujours derrière son relais : activé par défaut)
+app.set('trust proxy', process.env.TRUST_PROXY === '1' || (process.env.RENDER && process.env.TRUST_PROXY !== '0') ? 1 : false);
 const clientIp = (req) => req.ip || req.socket.remoteAddress || '?';
 app.use(express.json({ limit: '10kb' }));
 app.disable('x-powered-by');

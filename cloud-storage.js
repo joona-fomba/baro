@@ -13,7 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 // (espaces et retours à la ligne en trop, fréquents après un copier-coller, sont retirés)
-const BASE = (process.env.SUPABASE_URL || '').trim().replace(/\/(rest\/v1)?\/*$/, '').replace(/\/+$/, '');
+// Sur Render, sans SUPABASE_URL : projet Supabase de Baro par défaut (l'adresse n'est pas secrète, seule la clé l'est)
+const DEFAULT_URL = process.env.RENDER ? 'https://zufzyzjpnpjqorejwbcf.supabase.co' : '';
+const BASE = (process.env.SUPABASE_URL || DEFAULT_URL).trim().replace(/\/(rest\/v1)?\/*$/, '').replace(/\/+$/, '');
 const KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const BUCKET = process.env.SUPABASE_BUCKET || 'baro';
 const enabled = !!(BASE && KEY);
