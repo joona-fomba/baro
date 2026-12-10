@@ -12,8 +12,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-const KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// (espaces et retours à la ligne en trop, fréquents après un copier-coller, sont retirés)
+const BASE = (process.env.SUPABASE_URL || '').trim().replace(/\/(rest\/v1)?\/*$/, '').replace(/\/+$/, '');
+const KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const BUCKET = process.env.SUPABASE_BUCKET || 'baro';
 const enabled = !!(BASE && KEY);
 const DB_DELAY = Number(process.env.SUPABASE_DB_DELAY_MS) || 2000;
