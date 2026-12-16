@@ -134,6 +134,7 @@
   <header class="story-head">
     <div id="storyAuthor" class="peer"></div>
     <div class="story-actions">
+      <button type="button" id="storySound" class="icon-btn hidden" title="Son">🔊</button>
       <button type="button" id="storyDelete" class="icon-btn hidden" title="Supprimer">🗑</button>
       <button type="button" id="storyClose" class="icon-btn" title="Fermer">✕</button>
     </div>
@@ -150,11 +151,13 @@
     <button type="button" id="composeClose" class="icon-btn" title="Annuler">✕</button>
     <div class="story-actions">
       <button type="button" id="composeColor" class="icon-btn" title="Changer la couleur">🎨</button>
-      <button type="button" id="composePhoto" class="icon-btn" title="Ajouter une photo">🖼</button>
+      <button type="button" id="composePhoto" class="icon-btn" title="Ajouter une photo ou une vidéo">🖼</button>
     </div>
   </header>
   <div class="compose-body" id="composeBody">
     <img id="composeImg" class="hidden" alt="">
+    <video id="composeVideo" class="hidden" muted loop playsinline></video>
+    <p id="composeNote" class="compose-note hidden"></p>
     <textarea id="composeText" maxlength="500" placeholder="Écris un statut…"></textarea>
   </div>
   <div class="compose-foot"><button type="button" id="composePublish" class="primary">Publier (visible 24 h)</button></div>

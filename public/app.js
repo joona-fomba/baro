@@ -978,6 +978,7 @@ function lockNow() {
   locked = true;
   lockEntry = '';
   lockNote = '';
+  if (story.userId) closeStory(); // coupe aussi le son d'un statut vidéo
   document.body.classList.add('locked');
   for (const id of ['#app', '#auth', '#modal', '#statusViewer', '#statusComposer']) $(id).inert = true;
   document.activeElement?.blur?.();
@@ -4248,7 +4249,7 @@ function renderStatuses() {
       h('div', { class: mine ? 'ring seen' : '', style: 'cursor:pointer', onclick: () => (mine ? openStory(state.me.id) : openComposer()) }, avatar(state.me, 44)),
       h('div', { class: 'body clickable', style: 'cursor:pointer', onclick: () => (mine ? openStory(state.me.id) : openComposer()) },
         h('div', { class: 'name' }, 'Mon statut'),
-        h('div', { class: 'preview' }, mine ? `${mine.items.length} statut(s) · ${ago(mine.items[mine.items.length - 1].at)}` : 'Partage un texte ou une photo pendant 24 h')),
+        h('div', { class: 'preview' }, mine ? `${mine.items.length} statut(s) · ${ago(mine.items[mine.items.length - 1].at)}` : 'Partage un texte, une photo ou une vidéo pendant 24 h')),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'small-btn', onclick: openComposer }, '+ Nouveau'))),
   ];
   if (unseen.length) nodes.push(h('h3', {}, 'Récents'), ...unseen.map(statusRow));
@@ -4259,7 +4260,31 @@ function renderStatuses() {
 
 // Lecteur de statuts
 const STORY_DURATION = 5000;
-const story = { userId: null, index: 0, start: 0, raf: null };
+const story = { userId: null, index: 0, start: 0, raf: null, video: null, muted: false };
+
+// Statut vidéo : on arrête la vidéo précédente (sinon le son continue)
+function stopStoryVideo() {
+  if (!story.video) return;
+  story.video.pause();
+  story.video.removeAttribute('src');
+  story.video.load();
+  story.video = null;
+}
+function renderStorySound() {
+  $('#storySound').classList.toggle('hidden', !story.video);
+  $('#storySound').textContent = story.muted ? '🔇' : '🔊';
+  $('#storySound').title = story.muted ? 'Activer le son' : 'Couper le son';
+}
+$('#storySound').onclick = () => {
+  story.muted = !story.muted;
+  if (story.video) story.video.muted = story.muted;
+  renderStorySound();
+};
+document.addEventListener('visibilitychange', () => {
+  if (!story.video) return;
+  if (document.visibilityState === 'hidden') story.video.pause();
+  else if (!locked) story.video.play().catch(() => {});
+});
 
 function openStory(userId) {
   const g = state.statusGroups.find((x) => x.user.id === userId);
@@ -4279,10 +4304,23 @@ function showStoryItem() {
   $('#storyBars').replaceChildren(...g.items.map((_, i) => h('div', {}, h('span', { style: `width:${i < story.index ? 100 : 0}%` }))));
   $('#storyAuthor').replaceChildren(avatar(g.user, 40), h('div', {}, h('div', { class: 'name' }, isMine ? 'Mon statut' : g.user.username), h('div', { class: 'sub' }, ago(item.at))));
   $('#storyDelete').classList.toggle('hidden', !isMine);
-  $('#statusViewer').style.background = item.image ? '#111' : item.bg;
-  $('#storyContent').replaceChildren(item.image
-    ? h('div', {}, h('img', { src: item.image, alt: '' }), item.text ? h('div', { class: 'caption' }, item.text) : null)
-    : h('div', { class: 'text' }, item.text));
+  $('#statusViewer').style.background = item.image || item.video ? '#111' : item.bg;
+  cancelAnimationFrame(story.raf);
+  stopStoryVideo();
+  const caption = item.text ? h('div', { class: 'caption' }, item.text) : null;
+  let v = null;
+  if (item.video) {
+    v = h('video', { src: item.video, playsinline: true, preload: 'auto' });
+    if (item.poster) v.poster = item.poster;
+    v.muted = story.muted;
+    story.video = v;
+    $('#storyContent').replaceChildren(h('div', {}, v, caption));
+  } else {
+    $('#storyContent').replaceChildren(item.image
+      ? h('div', {}, h('img', { src: item.image, alt: '' }), caption)
+      : h('div', { class: 'text' }, item.text));
+  }
+  renderStorySound();
   $('#storyFooter').textContent = isMine ? `👁 Vu par ${item.views} ami(s)` : '';
 
   if (!isMine && !item.seen) {
@@ -4290,13 +4328,35 @@ function showStoryItem() {
     emit('status:view', { id: item.id }).catch(() => {});
   }
 
-  cancelAnimationFrame(story.raf);
-  story.start = performance.now();
   const bar = $('#storyBars').children[story.index].firstChild;
+  story.start = performance.now();
+  let timed = !v; // photo / texte : 5 s ; vidéo : suit la lecture
+  if (v) {
+    const shown = story.index;
+    v.onended = () => story.video === v && story.index === shown && nextStory();
+    v.onerror = () => {
+      if (story.video !== v) return;
+      $('#storyContent').replaceChildren(h('div', { class: 'text' }, '⚠️ Vidéo illisible sur cet appareil'), caption || '');
+      story.video = null;
+      renderStorySound();
+      story.start = performance.now();
+      timed = true;
+    };
+    v.play().catch(() => {
+      // Le navigateur refuse le son sans geste de l'utilisateur : on lit sans le son
+      if (story.video !== v) return;
+      story.muted = true;
+      v.muted = true;
+      renderStorySound();
+      v.play().catch(() => {});
+    });
+  }
   const tick = (now) => {
-    const p = Math.min(1, (now - story.start) / STORY_DURATION);
+    let p;
+    if (timed) p = Math.min(1, (now - story.start) / STORY_DURATION);
+    else p = Math.min(1, v.currentTime / (Number.isFinite(v.duration) && v.duration > 0 ? v.duration : item.d || 1));
     bar.style.width = p * 100 + '%';
-    if (p < 1) story.raf = requestAnimationFrame(tick);
+    if (!timed || p < 1) story.raf = requestAnimationFrame(tick);
     else nextStory();
   };
   story.raf = requestAnimationFrame(tick);
@@ -4316,6 +4376,9 @@ function prevStory() {
 }
 function closeStory() {
   cancelAnimationFrame(story.raf);
+  stopStoryVideo();
+  $('#storyContent').replaceChildren();
+  renderStorySound();
   $('#statusViewer').classList.add('hidden');
   story.userId = null;
   renderStatuses();
@@ -4337,42 +4400,158 @@ $('#storyDelete').onclick = async () => {
 
 // Création de statut
 const STATUS_COLORS = ['#4a5fd8', '#6a1b9a', '#c62828', '#ef6c00', '#2e7d32', '#1565c0', '#37474f'];
-const composer = { color: 0, image: null };
+const STATUS_VIDEO_SECONDS = 60; // comme sur le serveur
+const composer = { color: 0, image: null, video: null, busy: null };
 
-function openComposer() {
-  composer.color = 0;
+function clearComposerMedia() {
   composer.image = null;
+  if (composer.video) URL.revokeObjectURL(composer.video.el.src);
+  composer.video = null;
+  const cv = $('#composeVideo');
+  cv.pause();
+  cv.removeAttribute('src');
+  cv.load();
+  cv.classList.add('hidden');
+  $('#composeImg').classList.add('hidden');
+  $('#composeNote').classList.add('hidden');
+  $('#composeBody').classList.remove('has-image');
+}
+function composerNote(text) {
+  $('#composeNote').textContent = text || '';
+  $('#composeNote').classList.toggle('hidden', !text);
+}
+function closeComposer() {
+  composer.busy?.abort();
+  composer.busy = null;
+  clearComposerMedia();
+  $('#composePublish').disabled = false;
+  $('#composePublish').textContent = 'Publier (visible 24 h)';
+  $('#statusComposer').classList.add('hidden');
+}
+function openComposer() {
+  closeComposer();
+  composer.color = 0;
   $('#composeText').value = '';
   $('#composeText').placeholder = 'Écris un statut…';
-  $('#composeImg').classList.add('hidden');
-  $('#composeBody').classList.remove('has-image');
   $('#statusComposer').style.background = STATUS_COLORS[0];
   $('#statusComposer').classList.remove('hidden');
   $('#composeText').focus();
 }
-$('#composeClose').onclick = () => $('#statusComposer').classList.add('hidden');
+$('#composeClose').onclick = closeComposer;
 $('#composeColor').onclick = () => {
   composer.color = (composer.color + 1) % STATUS_COLORS.length;
-  if (!composer.image) $('#statusComposer').style.background = STATUS_COLORS[composer.color];
+  if (!composer.image && !composer.video) $('#statusComposer').style.background = STATUS_COLORS[composer.color];
 };
+// Choisir une photo OU une vidéo
+function pickMedia() {
+  return new Promise((resolve) => {
+    const input = $('#mediaInput');
+    input.value = '';
+    input.onchange = () => resolve(input.files[0] || null);
+    input.click();
+  });
+}
 $('#composePhoto').onclick = async () => {
-  const img = await pickImage();
-  if (!img) return;
+  if (composer.busy) return;
+  const file = await pickMedia();
+  if (!file) return;
+  if (file.type.startsWith('video/')) return composeWithVideo(file);
+  let img;
+  try {
+    img = await resizeImage(file);
+  } catch {
+    return toast('Impossible de lire cette image');
+  }
+  clearComposerMedia();
   composer.image = img;
   $('#composeImg').src = img;
   $('#composeImg').classList.remove('hidden');
+  composerShowsMedia();
+};
+function composerShowsMedia() {
   $('#composeBody').classList.add('has-image');
   $('#composeText').placeholder = 'Ajoute une légende…';
   $('#statusComposer').style.background = '#111';
-};
+}
+async function composeWithVideo(file) {
+  let v;
+  try {
+    v = await loadVideo(file);
+  } catch (e) {
+    return toast(e.message);
+  }
+  const d = v.duration;
+  if (!Number.isFinite(d) || d > STATUS_VIDEO_SECONDS + 0.5) {
+    URL.revokeObjectURL(v.src);
+    return toast(`Vidéo trop longue (${fmtDuration(d)}) : ${STATUS_VIDEO_SECONDS} secondes maximum pour un statut`);
+  }
+  const needCompress = file.size > VIDEO_MAX_BYTES;
+  if (needCompress && !canCompress()) {
+    URL.revokeObjectURL(v.src);
+    return toast('Vidéo trop lourde (16 Mo maximum) et ce navigateur ne peut pas la compresser');
+  }
+  await seekTo(v, Math.min(0.5, d / 2));
+  const poster = videoThumb(v);
+  clearComposerMedia();
+  composer.video = { file, el: v, d, poster, needCompress };
+  const cv = $('#composeVideo');
+  cv.src = v.src;
+  cv.classList.remove('hidden');
+  cv.play().catch(() => {});
+  composerShowsMedia();
+  composerNote(`🎬 ${fmtDuration(d)} · ${fmtSize(file.size)}` + (needCompress ? ' · elle sera compressée avant la publication' : ''));
+}
+// Le type exact que le serveur accepte (mp4, webm ou mov)
+function videoMime(blob, name = '') {
+  const t = (blob.type || '').split(';')[0].toLowerCase();
+  if (['video/mp4', 'video/webm', 'video/quicktime'].includes(t)) return t;
+  if (/\.(mp4|m4v)$/i.test(name)) return 'video/mp4';
+  if (/\.webm$/i.test(name)) return 'video/webm';
+  if (/\.mov$/i.test(name)) return 'video/quicktime';
+  return null;
+}
 $('#composePublish').onclick = async () => {
   const text = $('#composeText').value.trim();
-  if (!text && !composer.image) return toast('Écris un texte ou ajoute une photo');
+  if (!text && !composer.image && !composer.video) return toast('Écris un texte ou ajoute une photo ou une vidéo');
+  const btn = $('#composePublish');
+  const cv = composer.video;
+  const abort = new AbortController();
+  composer.busy = abort;
+  btn.disabled = true;
   try {
-    await emit('status:post', { text, image: composer.image, bg: STATUS_COLORS[composer.color] });
-    $('#statusComposer').classList.add('hidden');
+    const payload = { text, image: composer.image, bg: STATUS_COLORS[composer.color] };
+    if (cv) {
+      let blob = cv.file;
+      if (cv.needCompress) {
+        $('#composeVideo').pause();
+        btn.textContent = 'Compression… 0 %';
+        composerNote('Compression de la vidéo : garde Baro ouvert pendant ce temps.');
+        blob = await compressVideo(cv.el, (p) => { btn.textContent = `Compression… ${Math.round(p * 100)} %`; }, abort.signal);
+        if (!blob.size) throw new Error("La compression n'a rien produit : réessaie en gardant Baro ouvert");
+        if (blob.size > VIDEO_MAX_BYTES) throw new Error(`Même compressée, la vidéo est trop lourde (${fmtSize(blob.size)}). Coupe-la et réessaie.`);
+      }
+      const mime = videoMime(blob, cv.file.name);
+      if (!mime) throw new Error('Format de vidéo non pris en charge (MP4 ou WebM)');
+      btn.textContent = 'Publication…';
+      composerNote(`Envoi de la vidéo (${fmtSize(blob.size)})… cela peut prendre un moment.`);
+      const data = await blobToDataUrl(blob);
+      payload.video = 'data:' + mime + data.slice(data.indexOf(';base64,'));
+      payload.poster = cv.poster;
+      payload.d = Math.round(cv.d * 10) / 10;
+      payload.image = null;
+    }
+    if (abort.signal.aborted) return;
+    await emit('status:post', payload, cv ? 180000 : 15000);
+    if (abort.signal.aborted) return;
+    composer.busy = null;
+    closeComposer();
     toast('Statut publié pour 24 h');
   } catch (e) {
+    if (abort.signal.aborted) return;
+    composer.busy = null;
+    btn.disabled = false;
+    btn.textContent = 'Publier (visible 24 h)';
+    if (cv) composerNote('⚠️ ' + e.message);
     toast(e.message);
   }
 };

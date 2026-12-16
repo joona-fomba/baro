@@ -104,6 +104,23 @@ function saveImage(dataUrl) {
   cloud.saved('uploads/' + name);
   return '/uploads/' + name;
 }
+// Vidéo de statut (non chiffrée, comme les photos de statut) : on vérifie que c'est bien une vidéo
+function saveVideo(dataUrl) {
+  const m = /^data:video\/(mp4|webm|quicktime)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('Vidéo invalide (MP4 ou WebM)');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > MAX_VIDEO) throw new Error('Vidéo trop lourde (16 Mo max)');
+  const isWebm = buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3;
+  const isMp4 = buf.length > 12 && buf.toString('latin1', 4, 8) === 'ftyp';
+  if (!(m[1] === 'webm' ? isWebm : isMp4)) throw new Error('Vidéo invalide (MP4 ou WebM)');
+  const name = newId() + '.' + (m[1] === 'webm' ? 'webm' : m[1] === 'quicktime' ? 'mov' : 'mp4');
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  cloud.saved('uploads/' + name);
+  return '/uploads/' + name;
+}
+const STATUS_VIDEO_SECONDS = 60;
+const statusFiles = (s) => [s.image, s.video, s.poster].filter(Boolean);
+
 // ---------- Chiffrement de bout en bout ----------
 // Le serveur ne voit jamais le contenu des messages chiffrés : il stocke une « enveloppe » opaque
 // et des fichiers photo chiffrés. Il vérifie seulement la forme, pas le contenu.
@@ -305,7 +322,7 @@ function purgeStatuses() {
   const now = Date.now();
   const expired = db.statuses.filter((s) => s.expiresAt <= now);
   if (!expired.length) return;
-  expired.forEach((s) => removeUpload(s.image));
+  expired.forEach((s) => statusFiles(s).forEach(removeUpload));
   db.statuses = db.statuses.filter((s) => s.expiresAt > now);
   save();
 }
@@ -354,7 +371,7 @@ function purgeOldFiles() {
     db.messages.forEach((m) => keep(m.image));
     db.users.forEach((u) => keep(u.avatar));
     db.groups.forEach((g) => keep(g.photo));
-    db.statuses.forEach((s) => keep(s.image));
+    db.statuses.forEach((s) => statusFiles(s).forEach(keep));
     db.scheduled.forEach((s) => keep(s.image)); // photo d'un message programmé, en attente d'envoi
     let files = [];
     try { files = fs.readdirSync(UPLOAD_DIR); } catch {}
@@ -651,7 +668,7 @@ app.use('/uploads', express.static(UPLOAD_DIR));
 if (cloud.enabled) {
   app.get('/uploads/:name', async (req, res) => {
     const name = req.params.name;
-    if (!/^[\w-]{1,80}\.(bin|jpg|png|gif|webp)$/.test(name)) return res.sendStatus(404);
+    if (!/^[\w-]{1,80}\.(bin|jpg|png|gif|webp|mp4|webm|mov)$/.test(name)) return res.sendStatus(404);
     try {
       if (!(await cloud.fetchToCache('uploads/' + name))) return res.sendStatus(404);
       res.sendFile(path.join(UPLOAD_DIR, name));
@@ -1518,6 +1535,9 @@ io.on('connection', (socket) => {
             id: s.id,
             text: s.text,
             image: s.image,
+            video: s.video || null,
+            poster: s.poster || null,
+            d: s.d || null,
             bg: s.bg,
             at: s.at,
             seen: s.author === uid || s.views.includes(uid),
@@ -1528,12 +1548,16 @@ io.on('connection', (socket) => {
     return { groups };
   });
 
-  on('status:post', ({ text, image, bg }) => {
-    limit('status');
+  on('status:post', ({ text, image, bg, video, poster, d }) => {
     const clean = String(text || '').trim().slice(0, 500);
-    if (!clean && !image) throw new Error('Statut vide');
+    if (!clean && !image && !video) throw new Error('Statut vide');
+    if (image && video) throw new Error('Une photo OU une vidéo par statut');
+    const dur = Number(d);
+    if (video && !(dur > 0 && dur <= STATUS_VIDEO_SECONDS + 1)) throw new Error(`Vidéo trop longue : ${STATUS_VIDEO_SECONDS} secondes maximum`);
+    limit('status');
+    if (video) limit('video');
     const now = Date.now();
-    db.statuses.push({
+    const s = {
       id: newId(),
       author: uid,
       text: clean,
@@ -1542,7 +1566,15 @@ io.on('connection', (socket) => {
       at: now,
       expiresAt: now + STATUS_TTL,
       views: [],
-    });
+    };
+    if (video) {
+      s.video = saveVideo(video);
+      try {
+        s.poster = poster ? saveImage(poster) : null;
+      } catch { s.poster = null; } // miniature ratée : la vidéo reste
+      s.d = Math.round(dur * 10) / 10;
+    }
+    db.statuses.push(s);
     save();
     toUsers(uid, ...friendIds(uid)).emit('status:changed');
   });
@@ -1560,7 +1592,7 @@ io.on('connection', (socket) => {
   on('status:delete', ({ id }) => {
     const s = db.statuses.find((x) => x.id === id && x.author === uid);
     if (!s) throw new Error('Statut introuvable');
-    removeUpload(s.image);
+    statusFiles(s).forEach(removeUpload);
     db.statuses = db.statuses.filter((x) => x !== s);
     save();
     toUsers(uid, ...friendIds(uid)).emit('status:changed');
@@ -1781,7 +1813,7 @@ io.on('connection', (socket) => {
     const user = userById(uid);
     removeUpload(user.avatar);
     db.messages.filter((m) => m.from === uid).forEach((m) => removeUpload(m.image));
-    db.statuses.filter((s) => s.author === uid).forEach((s) => removeUpload(s.image));
+    db.statuses.filter((s) => s.author === uid).forEach((s) => statusFiles(s).forEach(removeUpload));
     const pendingWith = db.friendships.filter((f) => f.from === uid || f.to === uid).map((f) => (f.from === uid ? f.to : f.from));
     db.users = db.users.filter((u) => u.id !== uid);
     db.friendships = db.friendships.filter((f) => f.from !== uid && f.to !== uid);
