@@ -16,6 +16,12 @@
 <body>
 
 <!-- Connexion / inscription -->
+<div id="connecting" class="connecting" role="status" aria-live="polite">
+  <div class="spinner" aria-hidden="true"></div>
+  <p class="connecting-text">Connexion...</p>
+  <p id="connectingHint" class="connecting-hint hidden">Baro se réveille, ça peut prendre jusqu'à une minute.</p>
+</div>
+
 <section id="auth" class="auth hidden">
   <div class="auth-card">
     <img class="logo" src="/icon.svg" alt="">

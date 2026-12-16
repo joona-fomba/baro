@@ -558,6 +558,15 @@ textarea.details:focus { border-color: var(--brand); }
 /* Pendant le verrouillage : rien d'autre n'est visible, sauf les appels (on peut répondre) */
 body.locked #modal, body.locked #toast, body.locked #statusViewer, body.locked #statusComposer { display: none !important; }
 body.locked #callOverlay, body.locked #groupCall { z-index: 58; }
+
+/* Écran « Connexion… » au démarrage (roue + texte) */
+.connecting { position: fixed; inset: 0; z-index: 50; background: var(--bg, #f0f2f5); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; text-align: center; }
+.connecting.hidden { display: none; }
+.spinner { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(128,128,128,.22); border-top-color: var(--brand, #4a5fd8); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.connecting-text { margin: 0; font-size: 18px; font-weight: 700; color: var(--muted, #667781); }
+.connecting-hint { margin: 0; max-width: 300px; font-size: 14px; line-height: 1.45; color: var(--muted, #667781); }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.5s; } }
 .lock-label { display: block; padding: 4px 20px 6px; font-weight: 600; }
 .lock-input { display: block; margin: 0 20px; width: calc(100% - 40px); font-size: 22px; letter-spacing: 8px; text-align: center; padding: 10px; border-radius: 10px; border: 1px solid var(--muted); background: var(--panel); }
 .modal-body > .primary, .modal-body > .small-btn { display: block; margin: 8px 20px; }

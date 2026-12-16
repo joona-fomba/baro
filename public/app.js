@@ -670,11 +670,19 @@ $('#authForm').onsubmit = async (e) => {
   }
 };
 
+// Écran « Connexion… » (roue) : visible dès l'ouverture, caché quand Baro est prêt
+let connectingTimer = null;
+function hideConnecting() {
+  clearTimeout(connectingTimer);
+  $('#connecting')?.classList.add('hidden');
+}
 function showAuth() {
+  hideConnecting();
   $('#app').classList.add('hidden');
   $('#auth').classList.remove('hidden');
 }
 function showApp() {
+  hideConnecting();
   $('#auth').classList.add('hidden');
   $('#app').classList.remove('hidden');
 }
@@ -720,6 +728,7 @@ function connect() {
         pendingUrl = null;
       } else if (state.active) openChat(state.active.key);
     } catch (e) {
+      showApp(); // ne jamais rester bloqué sur la roue
       toast(e.message);
     }
   });
@@ -4879,5 +4888,7 @@ let pendingUrl = location.search ? location.href : null;
 if (location.search) history.replaceState(null, '', '/');
 if (state.token) {
   lockNow(); // avant d'afficher quoi que ce soit
+  // Si le serveur dort (hébergement gratuit), on explique pourquoi ça tourne longtemps
+  connectingTimer = setTimeout(() => $('#connectingHint')?.classList.remove('hidden'), 6000);
   connect();
 } else showAuth();
