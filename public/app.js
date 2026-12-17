@@ -4253,7 +4253,7 @@ function renderFriends() {
 
   const nodes = [h('button', { type: 'button', class: 'invite-btn', id: 'inviteBtn', onclick: () => openInvite() },
     h('span', { class: 'invite-icon' }, '🔗'),
-    h('span', {}, h('b', {}, 'Inviter un ami avec un lien'), h('br'), h('small', {}, 'Par SMS, WhatsApp… Vous serez amis directement.')))];
+    h('span', {}, h('b', {}, 'Inviter un ami avec un lien'), h('br'), h('small', {}, 'Par QR code, SMS, WhatsApp… Vous serez amis directement.')))];
   if (state.incoming.length) {
     nodes.push(h('h3', {}, 'Demandes reçues'));
     state.incoming.forEach((r) => nodes.push(h('div', { class: 'row' }, avatar(r.user, 40),
@@ -5605,15 +5605,27 @@ async function copyText(text) {
   t.remove();
   return ok;
 }
+// QR code en plein écran, sur fond blanc (plus facile à scanner) ; appui n'importe où pour fermer
+function showQrFull(svg) {
+  const el = h('div', { class: 'qr-full', id: 'qrFull', role: 'dialog', 'aria-label': 'QR code en grand' },
+    h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), alt: "QR code de ton lien d'invitation" }),
+    h('p', {}, `Scanne-moi pour devenir ami avec ${state.me.username} sur Baro`),
+    h('small', {}, 'Appuie pour fermer'));
+  el.onclick = () => el.remove();
+  document.body.append(el);
+}
 async function openInvite(reset = false) {
   modalRender = null;
-  let code;
+  let code, link, qr;
   try {
-    ({ code } = await emit('invite:get', { reset }));
+    ({ code, link, qr } = await emit('invite:get', { reset, origin: location.origin }));
   } catch (e) {
     return toast(e.message);
   }
-  const link = inviteLink(code);
+  link = link || inviteLink(code);
+  // QR code : image SVG (noir sur blanc, même en mode sombre) ; appui = en grand
+  const qrBox = qr ? h('button', { type: 'button', class: 'invite-qr', id: 'inviteQr', title: 'Afficher en grand', onclick: () => showQrFull(qr) },
+    h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qr), alt: "QR code de ton lien d'invitation" })) : null;
   const message = `Rejoins-moi sur Baro 💬 : ${link}`;
   const field = h('input', { class: 'invite-link', id: 'inviteLink', readonly: true, value: link, onclick: (e) => e.target.select() });
   const btn = (label, onclick, cls = 'small-btn') => h('button', { type: 'button', class: cls, onclick }, label);
@@ -5623,7 +5635,9 @@ async function openInvite(reset = false) {
     h('a', { class: 'small-btn', href: 'sms:?&body=' + encodeURIComponent(message) }, '💬 SMS'),
     h('a', { class: 'small-btn', href: 'https://wa.me/?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener' }, 'WhatsApp'));
   showModal('Inviter un ami', [
-    h('p', {}, 'Envoie ce lien à un ami. Quand il l\'ouvre et crée son compte, vous êtes amis directement.'),
+    qrBox ? h('div', { class: 'invite-qr-wrap' }, qrBox,
+      h('p', { class: 'invite-qr-help' }, '📷 Vous êtes ensemble ? Ton ami scanne ce code avec l\'appareil photo de son téléphone.')) : null,
+    h('p', {}, qrBox ? 'Ou envoie-lui ce lien :' : 'Envoie ce lien à un ami. Quand il l\'ouvre et crée son compte, vous êtes amis directement.'),
     field, actions,
     h('p', { class: 'muted invite-note' }, 'Toute personne qui a ce lien peut devenir ton amie. Tu l\'as envoyé à la mauvaise personne ? ',
       h('button', { type: 'button', class: 'link-btn', id: 'inviteReset', onclick: () => {

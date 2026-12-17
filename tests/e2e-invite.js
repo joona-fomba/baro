@@ -90,6 +90,22 @@ const friendsOf = async (s) => (await call(s, 'init')).friends.map((f) => f.user
   const sms = await bl.ev(`[...document.querySelectorAll('.invite-actions a')].find((x) => x.textContent === '💬 SMS').href`);
   await assert(decodeURIComponent(sms).includes('Rejoins-moi sur Baro') && decodeURIComponent(sms).includes(link), 'le SMS contient le message et le lien');
   await shot(bl, 'invitation-lien.png');
+
+  // ---- QR code : affiché, et il se lit vraiment (décodé pixel par pixel) ----
+  await assert(await bl.ev(`!!$('#inviteQr img') && $('#inviteQr img').src.startsWith('data:image/svg+xml')`), 'QR code affiché dans la fenêtre');
+  await assert(await bl.ev(`$('.invite-qr-help').textContent.includes("appareil photo")`), 'explication « scanne avec l\'appareil photo »');
+  const px = await bl.ev(`new Promise((ok) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 400; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 400, 400); ok(Array.from(x.getImageData(0, 0, 400, 400).data)); }; img.src = $('#inviteQr img').src; })`);
+  const jsqrPath = process.env.JSQR_PATH; // décodeur facultatif (npm jsqr), hors du projet
+  if (jsqrPath) {
+    const jsQR = require(jsqrPath);
+    const dec = jsQR(Uint8ClampedArray.from(px), 400, 400);
+    await assert(dec?.data === link, 'le QR code se décode en : ' + dec?.data);
+  } else console.log('(décodage du QR non vérifié : JSQR_PATH absent)');
+  await bl.ev(`$('#inviteQr').click(); 0`);
+  await assert(await waitFor(bl, `!!$('#qrFull') && $('#qrFull p').textContent.includes('lena')`), 'appui sur le QR : affiché en grand, sur fond blanc');
+  await shot(bl, 'invitation-qr-grand.png');
+  await bl.ev(`$('#qrFull').click(); 0`);
+  await assert(await bl.ev(`!$('#qrFull')`), 'appui : le grand QR se ferme');
   // Même lien la 2e fois
   await bl.ev(`closeModal(); $('#inviteBtn').click(); 0`);
   await waitFor(bl, `!!$('#inviteLink')`);

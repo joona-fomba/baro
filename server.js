@@ -820,6 +820,24 @@ function inviteCodeOf(user) {
   if (!user.inviteCode) { user.inviteCode = crypto.randomBytes(12).toString('base64url'); save(); }
   return user.inviteCode;
 }
+// QR code en SVG (noir sur blanc, marge de 4 modules pour que les téléphones le lisent bien)
+function qrSvg(text) {
+  const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const n = modules.size, m = 4;
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (modules.get(y, x)) d += `M${x + m} ${y + m}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 2 * m} ${n + 2 * m}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+// Adresse du site pour le lien : l'adresse publique si elle est connue, sinon celle de la page
+function siteOrigin(clientOrigin) {
+  if (PUBLIC_URL) return PUBLIC_URL.replace(/\/+$/, '');
+  try {
+    const u = new URL(String(clientOrigin || ''));
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin;
+  } catch {}
+  return '';
+}
+
 // Renvoie l'auteur du lien si l'amitié est faite (ou existait déjà), sinon lève une erreur
 function acceptInvite(code, uid, isNew) {
   const inviter = inviterByCode(code);
@@ -980,10 +998,13 @@ io.on('connection', (socket) => {
   });
 
   // Mon lien d'invitation (créé à la demande) ; reset : nouveau lien, l'ancien ne marche plus
-  on('invite:get', ({ reset } = {}) => {
+  on('invite:get', ({ reset, origin } = {}) => {
     const me = userById(uid);
     if (reset) { limit('profile'); delete me.inviteCode; }
-    return { code: inviteCodeOf(me) };
+    const code = inviteCodeOf(me);
+    const base = siteOrigin(origin);
+    const link = base ? `${base}/?i=${code}` : null;
+    return { code, link, qr: link ? qrSvg(link) : null };
   });
   // Lien ouvert alors qu'on a déjà un compte (connecté ou après connexion)
   on('invite:accept', ({ code }) => {
