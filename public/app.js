@@ -416,7 +416,8 @@ async function decryptMessage(m, textOnly = false) {
     const msgKey = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
     const body = JSON.parse(unutf8.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(e.iv), additionalData: utf8.encode(e.sd) }, msgKey, fromB64(e.ct))));
     const ex = typeof body.ex === 'string' ? body.ex : null; // modification : le message visé
-    if (textOnly) return { text: typeof body.t === 'string' ? body.t : '', ex }; // recherche : sans télécharger les pièces jointes
+    // Recherche : sans télécharger les pièces jointes (le nom d'un document est dans le message chiffré)
+    if (textOnly) return { text: typeof body.t === 'string' ? body.t : '', ex, file: body.a?.k === 'file' ? cleanFileMeta(body.a) : null };
     let image = null;
     let voice = null;
     const reply = cleanReply(body.r);
@@ -2173,7 +2174,7 @@ function closeChat() {
   replying = null;
   closeSearch();
   hideMentionBox();
-  searchText.clear();
+  if (!gs) { searchText.clear(); searchFile.clear(); } // (pas pendant une recherche dans toutes les discussions)
   pins = [];
   pinIndex = 0;
   renderPinBar();
@@ -2769,6 +2770,7 @@ function renderPinBar() {
 // La recherche se fait sur l'appareil : le serveur ne peut pas lire les messages chiffrés.
 let hist = { key: null, older: [], done: false, loading: null };
 const searchText = new Map(); // id → texte déchiffré (sans pièce jointe) des messages pas encore affichés
+const searchFile = new Map(); // id → { n, m, s } : nom, type et taille d'un document (sans le télécharger)
 
 function resetHistory() {
   hist = { key: state.active?.key || null, older: [], done: false, loading: null };
@@ -2825,7 +2827,10 @@ async function decryptTexts(list) {
   const todo = list.filter((m) => m.enc && !m.deleted && !searchText.has(m.id));
   for (let i = 0; i < todo.length; i += 50) {
     await Promise.all(todo.slice(i, i + 50).map((m) => decryptMessage(m, true)
-      .then(async (r) => searchText.set(m.id, (await editedText(m)) ?? r.text ?? ''), () => searchText.set(m.id, ''))));
+      .then(async (r) => {
+        if (r.file) searchFile.set(m.id, r.file); // 📄 nom du document, pour la recherche
+        searchText.set(m.id, (await editedText(m)) ?? r.text ?? '');
+      }, () => searchText.set(m.id, ''))));
   }
 }
 function collectMatches() {
@@ -2943,11 +2948,22 @@ const GS_MAX_RESULTS = 100;
 const GS_MAX_PER_CONV = 5000; // messages lus au maximum par discussion
 function openGlobalSearch() {
   modalRender = null;
-  gs = { q: '', index: new Map(), done: false, scanned: 0, total: 0, run: 0, timer: null };
-  const input = h('input', { type: 'search', class: 'gs-input', id: 'gsInput', placeholder: 'Un mot, un prénom, une adresse…', autocomplete: 'off', enterkeyhint: 'search' });
+  gs = { q: '', kind: 'all', index: new Map(), done: false, scanned: 0, total: 0, run: 0, timer: null };
+  const input = h('input', { type: 'search', class: 'gs-input', id: 'gsInput', placeholder: 'Un mot, un prénom, un nom de fichier…', autocomplete: 'off', enterkeyhint: 'search' });
   const results = h('div', { class: 'gs-results', id: 'gsResults' });
   input.addEventListener('input', () => { clearTimeout(gs.timer); gs.timer = setTimeout(() => { gs.q = input.value; renderGlobalResults(); }, 200); });
-  showModal('🔍 Chercher dans les discussions', [input, h('p', { class: 'gs-status', id: 'gsStatus' }), results]);
+  // Filtres : tout, seulement les documents (📄), seulement les messages avec un lien (🔗)
+  const tabs = h('div', { class: 'gs-tabs', role: 'tablist' }, ...GS_KINDS.map(([kind, label]) => h('button', {
+    type: 'button', class: 'chip gs-tab' + (kind === 'all' ? ' on' : ''), 'data-kind': kind, role: 'tab',
+    onclick: (e) => {
+      gs.kind = kind;
+      gs.q = input.value; // sans attendre la fin de la frappe
+      tabs.querySelectorAll('.gs-tab').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+      renderGlobalResults();
+      input.focus();
+    },
+  }, label)));
+  showModal('🔍 Chercher dans les discussions', [input, tabs, h('p', { class: 'gs-status', id: 'gsStatus' }), results]);
   $('#modalCard').classList.add('gs-card');
   input.focus();
   buildGlobalIndex(gs);
@@ -3003,43 +3019,76 @@ function gsSnippet(text, q) {
   if (end < one.length && ep > at + q.trim().length) end = ep;
   return '…' + one.slice(start, end) + (end < one.length ? '…' : '');
 }
+const GS_KINDS = [['all', 'Tout'], ['docs', '📄 Documents'], ['links', '🔗 Liens']];
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]]/gi;
+const GS_WORDS = { // [un, plusieurs, aucun]
+  all: ['message trouvé', 'messages trouvés', 'Aucun message trouvé'],
+  docs: ['document', 'documents', 'Aucun document'],
+  links: ['lien', 'liens', 'Aucun lien'],
+};
 function renderGlobalResults() {
   const box = $('#gsResults');
   if (!box || !gs) return;
   renderGlobalStatus();
   const q = fold(gs.q.trim());
-  if (!q) {
-    box.replaceChildren(h('p', { class: 'placeholder' }, 'Écris un mot pour le retrouver dans toutes tes discussions. Tout est cherché sur ton téléphone : les messages restent chiffrés.'));
+  const kind = gs.kind;
+  if (!q && kind === 'all') {
+    box.replaceChildren(h('p', { class: 'placeholder' }, 'Écris un mot pour le retrouver dans toutes tes discussions : messages, noms de documents et liens. Tout est cherché sur ton téléphone : les messages restent chiffrés.'));
     return;
   }
+  const now = Date.now();
   const found = [];
   for (const { c, msgs } of gs.index.values()) {
     for (const m of msgs) {
-      const text = searchableText(m, false);
-      if (text && fold(text).includes(q)) found.push({ c, m, text });
+      if (m.deleted || m.system || isBlocked(m.from) || (m.expiresAt && m.expiresAt <= now)) continue;
+      const text = m.enc ? searchText.get(m.id) || '' : m.text || '';
+      const file = searchFile.get(m.id);
+      const inText = !!q && fold(text).includes(q);
+      if (kind === 'docs') {
+        if (file && (!q || inText || fold(file.n).includes(q))) found.push({ c, m, text, file, inText });
+      } else if (kind === 'links') {
+        const links = text.match(URL_RE);
+        if (links && (!q || inText)) found.push({ c, m, text, links, inText });
+      } else if (inText || (file && fold(file.n).includes(q))) {
+        found.push({ c, m, text, file, inText });
+      }
     }
   }
   found.sort((x, y) => y.m.at - x.m.at); // les plus récents d'abord
-  const rows = found.slice(0, GS_MAX_RESULTS).map(({ c, m, text }) => {
+  const rows = found.slice(0, GS_MAX_RESULTS).map((r) => {
+    const { c, m } = r;
     const who = m.from === state.me.id ? 'Toi : ' : isGroup(c) ? `${memberName(c, m.from)} : ` : '';
-    return h('button', { type: 'button', class: 'row gs-row', 'data-id': m.id, onclick: () => openGlobalResult(c, m) },
+    let line;
+    if (r.links) { // 🔗 les liens du message (ceux qui contiennent le mot d'abord)
+      const shown = q ? [...r.links].sort((x, y) => fold(y).includes(q) - fold(x).includes(q)) : r.links;
+      line = h('div', { class: 'gs-text gs-link' }, '🔗 ', highlightIn(shown.slice(0, 2).join('  ·  '), gs.q));
+    } else if (r.file && (kind === 'docs' || !r.inText || fold(r.file.n).includes(q))) { // 📄 le document (nom surligné), puis sa légende
+      line = h('div', { class: 'gs-text' }, `${fileIcon(r.file.n)} `, highlightIn(r.file.n, gs.q),
+        r.file.s ? h('span', { class: 'gs-size' }, ` · ${fmtSize(r.file.s)}`) : null, r.text ? h('span', { class: 'gs-caption' }, ' — ', highlightIn(gsSnippet(r.text, gs.q), gs.q)) : null);
+    } else {
+      line = h('div', { class: 'gs-text' }, who, highlightIn(gsSnippet(r.text, gs.q), gs.q));
+    }
+    return h('button', { type: 'button', class: 'row gs-row', 'data-id': m.id, onclick: () => openGlobalResult(c, m, r.inText) },
       convAvatar(c, 40),
       h('div', { class: 'body' },
         h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), h('span', { class: 'time' }, shortTime(m.at))),
-        h('div', { class: 'gs-text' }, who, highlightIn(gsSnippet(text, gs.q), gs.q))));
+        line));
   });
   const n = found.length;
+  const [one, many, none] = GS_WORDS[kind];
   box.replaceChildren(
-    h('p', { class: 'gs-count' }, n ? `${n > GS_MAX_RESULTS ? `${GS_MAX_RESULTS} plus récents sur ${n}` : n} message${n > 1 ? 's' : ''} trouvé${n > 1 ? 's' : ''}` : gs.done ? 'Aucun message trouvé' : 'Recherche…'),
+    h('p', { class: 'gs-count' }, n ? `${n > GS_MAX_RESULTS ? `${GS_MAX_RESULTS} plus récents sur ${n}` : n} ${n > 1 ? many : one}` : gs.done ? none : 'Recherche…'),
     ...rows);
 }
-// Ouvre la discussion du résultat et montre le message (en remontant l'historique si besoin)
-async function openGlobalResult(c, m) {
+// Ouvre la discussion du résultat et montre le message (en remontant l'historique si besoin).
+// Si le mot est dans le texte, il est aussi surligné dans la discussion.
+async function openGlobalResult(c, m, inText = true) {
   const q = gs?.q || '';
   closeModal();
   gs = null;
   await openChat(c.key);
   if (state.active?.key !== c.key) return;
+  if (!q.trim() || !inText) return jumpToMessage(m.id); // document trouvé par son nom, ou liste des liens
   // Mots surlignés dans la discussion (barre 🔍 de la discussion ouverte, placée sur CE message)
   openSearch();
   $('#msgSearchInput').value = q;
@@ -3543,6 +3592,7 @@ function forgetMessage(id) {
   if (p?.file?.url) URL.revokeObjectURL(p.file.url);
   E2E.plain.delete(id);
   searchText.delete(id);
+  searchFile.delete(id);
   const a = voices.get(id);
   if (a) { a.pause(); voices.delete(id); if (playingId === id) playingId = null; }
   const v = videoEls.get(id);

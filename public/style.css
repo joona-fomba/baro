@@ -115,6 +115,11 @@ input, textarea { font: inherit; color: inherit; }
 /* 🔍 Chercher dans toutes les discussions */
 .modal-card.gs-card { max-width: 560px; }
 .gs-input { display: block; width: calc(100% - 40px); margin: 12px 20px 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 16px; background: var(--input); color: var(--text); }
+.gs-tabs { display: flex; gap: 6px; margin: 8px 20px 0; flex-wrap: wrap; }
+.gs-tab { padding: 6px 12px; border-radius: 16px; background: var(--bg, #f0f2f5); color: var(--text, #111); font-size: 13px; border: 1px solid var(--line, #ddd); cursor: pointer; font: inherit; font-size: 13px; }
+.gs-tab.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.gs-size { color: var(--muted); font-size: 12px; }
+.gs-link { word-break: break-all; }
 .gs-status { margin: 4px 20px 0; font-size: 13px; color: var(--muted); min-height: 1em; }
 .gs-count { margin: 6px 20px; font-size: 13px; color: var(--muted); }
 .gs-results { max-height: 60vh; overflow-y: auto; }
