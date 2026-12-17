@@ -6156,6 +6156,64 @@ async function openInvite(reset = false) {
   ]);
 }
 
+// ---------- ⬅️ Bouton « retour » du téléphone ----------
+// Il ferme ce qui est ouvert (photo, fenêtre, statut, discussion, onglet…) au lieu de quitter Baro.
+// Tant que quelque chose est ouvert, une entrée « garde » est ajoutée à l'historique : le retour la consomme
+// (popstate) et on ferme la couche du dessus. Quand plus rien n'est ouvert, le retour quitte l'appli comme avant.
+const visible = (id) => { const e = document.getElementById(id); return !!e && !e.classList.contains('hidden'); };
+const activeTab = () => document.querySelector('.tabs button.active')?.dataset.tab || 'chats';
+// Couches, de celle du dessus à celle du dessous : [ouverte ?, fermer]. Une couche qui ne se ferme pas
+// (appel, vocal en cours…) reste ouverte : la garde est remise, et le retour ne quitte pas Baro.
+const BACK_LAYERS = [
+  [() => visible('callOverlay') || visible('groupCall'), () => { toast('Pour quitter l\'appel, touche le bouton rouge'); return false; }],
+  [() => !!$('#qrFull'), () => $('#qrFull').remove()],
+  [() => !!$('#photoViewer'), closePhotoViewer],
+  [() => visible('modal'), closeModal],
+  [() => !!$('#storyViewers'), () => closeViewers()],
+  [() => visible('statusViewer'), closeStory],
+  [() => visible('statusComposer'), () => {
+    if (composer.busy || composer.rec) { toast(composer.busy ? 'Publication en cours…' : "Termine d'abord l'enregistrement (⏹ Terminer)"); return false; }
+    const started = $('#composeText').value.trim() || composer.image || composer.video || composer.audio;
+    if (started && !confirm('Abandonner ce statut ?')) return false;
+    closeComposer();
+  }],
+  [() => visible('menu'), () => $('#menu').classList.add('hidden')],
+  [() => !!rec, () => { toast('Envoie (➤) ou supprime (🗑️) d\'abord ton message vocal'); return false; }], // ne jamais perdre un vocal
+  [() => visible('msgSearchBar'), closeSearch],
+  [() => document.body.classList.contains('in-chat'), closeChat],
+  [() => archiveView, () => { archiveView = false; renderChats(); }],
+  [() => activeTab() !== 'chats', () => document.querySelector('.tabs button[data-tab="chats"]').click()],
+];
+// Verrouillé (code) ou pas connecté : le retour quitte Baro, sans rien toucher derrière l'écran de verrouillage
+const backLayer = () => (state.me && !$('#app').classList.contains('hidden') && !visible('lockScreen') ? BACK_LAYERS.find(([open]) => open()) : null);
+let backGuard = false; // une entrée « garde » est en haut de l'historique
+let backSkip = 0; // retours lancés par nous (pour retirer une garde devenue inutile)
+function syncBackGuard() {
+  const open = !!backLayer();
+  if (open && !backGuard) {
+    history.pushState({ baroBack: 1 }, '');
+    backGuard = true;
+  } else if (!open && backGuard) {
+    backGuard = false;
+    backSkip++;
+    history.back(); // plus rien d'ouvert : le prochain retour quittera Baro
+  }
+}
+window.addEventListener('popstate', () => {
+  if (backSkip) { backSkip--; return; }
+  backGuard = false; // la garde vient d'être consommée par le bouton retour
+  const layer = backLayer();
+  if (layer) layer[1]();
+  syncBackGuard(); // encore quelque chose d'ouvert (ou « rester ») : nouvelle garde
+});
+// Toute ouverture ou fermeture (classes, éléments ajoutés) met la garde à jour, une fois par tâche
+let backSyncQueued = false;
+new MutationObserver(() => {
+  if (backSyncQueued) return;
+  backSyncQueued = true;
+  setTimeout(() => { backSyncQueued = false; syncBackGuard(); }, 0);
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+
 // ---------- Démarrage ----------
 let pendingUrl = location.search ? location.href : null;
 if (location.search) history.replaceState(null, '', '/');
