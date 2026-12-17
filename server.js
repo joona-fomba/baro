@@ -191,7 +191,10 @@ function removeUpload(url) {
 
 // ---------- Helpers métier ----------
 const userById = (id) => db.users.find((u) => u.id === id);
-const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar || null });
+const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar || null, ...(u.about ? { about: u.about } : {}) });
+// Petite phrase sous le nom : une ligne, 100 caractères max, sans caractères de contrôle
+const ABOUT_MAX = 100;
+const cleanAbout = (s) => [...String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f​-\u200F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, ABOUT_MAX).join('').trim();
 const findFriendship = (a, b) =>
   db.friendships.find((f) => (f.from === a && f.to === b) || (f.from === b && f.to === a));
 const areFriends = (a, b) => findFriendship(a, b)?.status === 'accepted';
@@ -1981,6 +1984,17 @@ io.on('connection', (socket) => {
     save();
     toUsers(uid, ...friendIds(uid)).emit('friends:changed');
     return { me: publicUser(user) };
+  });
+
+  on('profile:about', ({ about }) => {
+    limit('profile');
+    const user = userById(uid);
+    const clean = typeof about === 'string' ? cleanAbout(about) : '';
+    if (clean) user.about = clean;
+    else delete user.about;
+    save();
+    toUsers(uid, ...friendIds(uid)).emit('friends:changed');
+    return { about: clean };
   });
 
   on('logout', () => {

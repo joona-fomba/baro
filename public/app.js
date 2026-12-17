@@ -39,10 +39,10 @@ function avatar(u, size = 40) {
 }
 
 // ---- Photo de profil en grand : appui sur la photo (ligne, en-tête, fiche…) ----
-function openPhotoViewer(src, name, actions = []) {
+function openPhotoViewer(src, name, actions = [], about = '') {
   closePhotoViewer();
   const el = h('div', { class: 'photo-viewer', id: 'photoViewer', role: 'dialog', 'aria-label': 'Photo de ' + name },
-    h('div', { class: 'pv-head' }, h('div', { class: 'pv-name' }, name),
+    h('div', { class: 'pv-head' }, h('div', { style: 'min-width:0' }, h('div', { class: 'pv-name' }, name), about ? h('div', { class: 'pv-about' }, about) : null),
       h('button', { type: 'button', class: 'icon-btn', title: 'Fermer', onclick: closePhotoViewer }, '✕')),
     h('div', { class: 'pv-body' }, h('img', { src, alt: 'Photo de profil de ' + name })),
     actions.length ? h('div', { class: 'pv-actions' }, ...actions) : null);
@@ -55,20 +55,20 @@ function closePhotoViewer() {
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoViewer(); });
 // Rend une photo cliquable (sans déclencher l'action de la ligne autour) ; rien à agrandir sans photo
-function zoomAvatar(el, src, name, actions) {
+function zoomAvatar(el, src, name, actions, about = '') {
   if (!src) return el;
   el.classList.add('zoomable');
   el.title = 'Voir la photo';
   el.addEventListener('click', (e) => {
     e.stopPropagation();
     e.preventDefault();
-    openPhotoViewer(src, name, actions ? actions() : []);
+    openPhotoViewer(src, name, actions ? actions() : [], about);
   });
   return el;
 }
 const convPhoto = (c) => (isGroup(c) ? c.photo : c.avatar) || null;
-const zoomConv = (c, size) => zoomAvatar(convAvatar(c, size), convPhoto(c), convName(c));
-const zoomUser = (u, size) => zoomAvatar(avatar(u, size), u.avatar, u.username);
+const zoomConv = (c, size) => zoomAvatar(convAvatar(c, size), convPhoto(c), convName(c), null, isGroup(c) ? '' : c.about);
+const zoomUser = (u, size) => zoomAvatar(avatar(u, size), u.avatar, u.username, null, u.about);
 
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 const hhmm = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -884,7 +884,10 @@ async function refresh() {
 function renderMe() {
   $('#meBox').replaceChildren(zoomAvatar(avatar(state.me, 40), state.me.avatar, state.me.username + ' (moi)', () => [
     h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); $('#changeAvatar').click(); } }, '📷 Changer ma photo'),
-  ]), h('div', { class: 'name' }, state.me.username));
+    h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); openAboutEditor(); } }, state.me.about ? '📝 Modifier ma phrase' : '📝 Ajouter une phrase'),
+  ], state.me.about), h('div', { style: 'min-width:0' }, h('div', { class: 'name' }, state.me.username),
+    h('button', { type: 'button', class: 'me-about' + (state.me.about ? '' : ' empty'), id: 'meAbout', title: 'Modifier ma petite phrase', onclick: openAboutEditor },
+      state.me.about || '+ Ajouter une petite phrase')));
   $('#modBtn').classList.toggle('hidden', !state.me.moderator);
   $('#modBadge').textContent = state.openReports;
   $('#modBadge').classList.toggle('hidden', !state.openReports);
@@ -1273,13 +1276,47 @@ $('#changeAvatar').onclick = async () => {
   if (!img) return;
   try {
     const r = await emit('profile:avatar', { image: img });
-    state.me = r.me;
+    state.me = { ...state.me, ...r.me }; // (garde « modérateur », que le serveur ne renvoie pas ici)
     renderMe();
     toast('Photo de profil mise à jour');
   } catch (e) {
     toast(e.message);
   }
 };
+// ---- Ma petite phrase sous mon nom (« Disponible », « Au travail »…) ----
+const ABOUT_MAX = 100;
+const ABOUT_IDEAS = ['Disponible', 'Occupé(e)', 'Au travail 💼', "À l'école 📚", 'En vacances 🌴', 'Au sport 🏃', 'Ne pas déranger 🔕', 'Batterie faible 🔋', 'Seulement les urgences ☎️'];
+function openAboutEditor() {
+  modalRender = null;
+  const input = h('input', { id: 'aboutInput', maxlength: String(ABOUT_MAX), placeholder: 'Ex. : Disponible, Au travail…', autocomplete: 'off', value: state.me.about || '' });
+  const count = h('small', { class: 'about-count' });
+  const paint = () => { count.textContent = `${[...input.value].length} / ${ABOUT_MAX}`; };
+  input.addEventListener('input', paint);
+  paint();
+  const save = async (value) => {
+    try {
+      const { about } = await emit('profile:about', { about: value });
+      state.me = { ...state.me, about: about || undefined };
+      renderMe();
+      closeModal();
+      toast(about ? 'Petite phrase enregistrée' : 'Petite phrase effacée');
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(input.value); } });
+  showModal('Ma petite phrase', [
+    h('p', { class: 'muted' }, 'Elle s\'affiche sous ton nom chez tes amis : dans ta fiche, sous ta photo en grand et dans leur liste d\'amis.'),
+    input, count,
+    h('div', { class: 'about-ideas' }, ...ABOUT_IDEAS.map((t) => h('button', { type: 'button', class: 'chip', onclick: () => { input.value = t; paint(); input.focus(); } }, t))),
+  ], [
+    state.me.about ? h('button', { type: 'button', class: 'small-btn ghost', onclick: () => save('') }, 'Effacer') : null,
+    h('button', { type: 'button', class: 'primary', id: 'aboutSave', onclick: () => save(input.value) }, 'Enregistrer'),
+  ]);
+  setTimeout(() => input.focus(), 50);
+}
+$('#aboutBtn').onclick = openAboutEditor;
+
 async function logout() {
   // Position en direct : arrêtée pour tout le monde avant de partir
   await Promise.all([...liveShares.keys()].map((id) => emit('location:stop', { id }).catch(() => {})));
@@ -1513,7 +1550,9 @@ function openUserSheet(user, groupId = null) {
   actions.push(isBlocked(user.id)
     ? h('button', { type: 'button', class: 'sheet-action', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
     : h('button', { type: 'button', class: 'sheet-action danger', onclick: async () => { if (await block(user)) closeModal(); } }, '🚫 Bloquer'));
-  showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(user, 72), h('div', { class: 'name' }, user.username)), ...actions]);
+  const fresh = friend(user.id) || user; // la phrase la plus récente
+  showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(fresh, 72), h('div', { class: 'name' }, user.username),
+    fresh.about ? h('div', { class: 'sheet-about' }, fresh.about) : null), ...actions]);
 }
 
 async function block(user) {
@@ -2964,7 +3003,8 @@ function openChatActions(c) {
     const fresh = convByKey(c.key);
     if (!fresh) return closeModal();
     showModal(convName(fresh), [
-      h('div', { class: 'sheet-head' }, zoomConv(fresh, 64), h('div', { class: 'name' }, convName(fresh))),
+      h('div', { class: 'sheet-head' }, zoomConv(fresh, 64), h('div', { class: 'name' }, convName(fresh)),
+        !isGroup(fresh) && fresh.about ? h('div', { class: 'sheet-about' }, fresh.about) : null),
       archiveRow(fresh), muteRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
@@ -4306,7 +4346,8 @@ function renderFriends() {
   if (!state.friends.length) nodes.push(h('p', { class: 'placeholder' }, 'Cherche un pseudo ci-dessus pour envoyer une demande.'));
   [...state.friends].sort(byName).forEach((f) => nodes.push(h('div', { class: 'row' },
     h('div', { class: f.online ? 'dot-online' : '' }, zoomUser(f, 40)),
-    h('div', { class: 'body' }, h('div', { class: 'name' }, f.username), h('div', { class: 'preview' }, f.online ? 'en ligne' : 'hors ligne')),
+    h('div', { class: 'body' }, h('div', { class: 'name' }, f.username),
+      h('div', { class: 'preview' }, f.about ? h('span', { class: 'friend-about' }, f.about) : (f.online ? 'en ligne' : 'hors ligne'))),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'small-btn ghost', onclick: () => openChatFromFriends(f.id) }, 'Discuter'),
       h('button', { type: 'button', class: 'small-btn ghost', title: 'Plus d\'options', onclick: () => openUserSheet(f) }, '⋯')))));
