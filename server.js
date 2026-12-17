@@ -1589,7 +1589,20 @@ io.on('connection', (socket) => {
           })),
       }))
       .filter((g) => g.items.length);
-    return { groups, hidden: userById(uid).statusHide || [] };
+    return { groups, hidden: userById(uid).statusHide || [], muted: userById(uid).statusMuted || [] };
+  });
+
+  // Masquer les statuts d'un ami (pour moi seulement : il n'en sait rien)
+  on('status:mute', ({ userId, muted }) => {
+    if (typeof userId !== 'string' || !areFriends(uid, userId)) throw new Error('Ami introuvable');
+    limit('archive');
+    const me = userById(uid);
+    const list = (me.statusMuted || []).filter((id) => id !== userId);
+    if (muted) list.push(userId);
+    me.statusMuted = list;
+    save();
+    toUsers(uid).emit('status:changed'); // mes autres appareils
+    return { muted: list };
   });
 
   // Qui ne voit pas mes statuts (s'applique tout de suite, aussi aux statuts déjà publiés)
@@ -1917,7 +1930,10 @@ io.on('connection', (socket) => {
       if (s.viewAt?.[uid]) delete s.viewAt[uid];
       if (s.reactions?.[uid]) delete s.reactions[uid];
     });
-    db.users.forEach((u) => { if (u.statusHide?.includes(uid)) u.statusHide = u.statusHide.filter((i) => i !== uid); });
+    db.users.forEach((u) => {
+      if (u.statusHide?.includes(uid)) u.statusHide = u.statusHide.filter((i) => i !== uid);
+      if (u.statusMuted?.includes(uid)) u.statusMuted = u.statusMuted.filter((i) => i !== uid);
+    });
     for (const [t, id] of Object.entries(db.sessions)) if (id === uid) delete db.sessions[t];
     db.blocks = db.blocks.filter((x) => x.by !== uid && x.user !== uid);
     db.declines = db.declines.filter((d) => d.from !== uid && d.to !== uid);

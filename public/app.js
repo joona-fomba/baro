@@ -721,7 +721,7 @@ function logoutLocal() {
   closeChat();
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
-  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], muted: {}, archived: {}, starred: {} });
+  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, starred: {} });
   showAuth();
 }
 
@@ -1464,7 +1464,7 @@ function openUserSheet(user, groupId = null) {
   }
 
   if (friend(user.id)) {
-    if (!groupId) actions.push(galleryRow(friend(user.id)), scheduleRow(friend(user.id)), ephemeralRow(friend(user.id)), muteRow(friend(user.id)), archiveRow(friend(user.id)));
+    if (!groupId) actions.push(galleryRow(friend(user.id)), scheduleRow(friend(user.id)), ephemeralRow(friend(user.id)), muteRow(friend(user.id)), archiveRow(friend(user.id)), statusMuteRow(user));
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChatFromFriends(user.id); } }, '💬 Envoyer un message'));
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); removeFriend(user); } }, '👋 Retirer de mes amis'));
   }
@@ -4279,20 +4279,28 @@ function renderFriends() {
 
 // ---------- Statuts ----------
 async function loadStatuses() {
-  const { groups, hidden } = await emit('statuses:get');
+  const { groups, hidden, muted } = await emit('statuses:get');
   state.statusGroups = groups;
   state.statusHidden = hidden || [];
+  state.statusMuted = muted || [];
   renderStatuses();
   refreshMyStoryViews();
 }
 
 function renderStatuses() {
   const mine = state.statusGroups.find((g) => g.user.id === state.me.id);
-  const others = state.statusGroups.filter((g) => g.user.id !== state.me.id);
+  const all = state.statusGroups.filter((g) => g.user.id !== state.me.id);
+  const others = all.filter((g) => !isStatusMuted(g.user.id));
+  const mutedGroups = all.filter((g) => isStatusMuted(g.user.id));
   const unseen = others.filter((g) => g.items.some((i) => !i.seen));
   const seen = others.filter((g) => g.items.every((i) => i.seen));
 
-  const statusRow = (g) => h('button', { type: 'button', class: 'row', onclick: () => openStory(g.user.id) },
+  // Appui long (ou clic droit) : masquer / afficher ses statuts
+  const statusRow = (g) => h('button', {
+    type: 'button', class: 'row' + (isStatusMuted(g.user.id) ? ' status-muted' : ''), 'data-user': g.user.id,
+    onclick: () => openStory(g.user.id),
+    oncontextmenu: (e) => { e.preventDefault(); openStatusActions(g.user); },
+  },
     h('div', { class: 'ring' + (g.items.every((i) => i.seen) ? ' seen' : '') }, avatar(g.user, 44)),
     h('div', { class: 'body' }, h('div', { class: 'name' }, g.user.username), h('div', { class: 'preview' }, ago(g.items[g.items.length - 1].at))));
 
@@ -4308,8 +4316,51 @@ function renderStatuses() {
   ];
   if (unseen.length) nodes.push(h('h3', {}, 'Récents'), ...unseen.map(statusRow));
   if (seen.length) nodes.push(h('h3', {}, 'Déjà vus'), ...seen.map(statusRow));
-  if (!others.length) nodes.push(h('p', { class: 'placeholder' }, 'Les statuts de tes amis apparaîtront ici.'));
+  if (!others.length) nodes.push(h('p', { class: 'placeholder' }, mutedGroups.length ? 'Pas de nouveau statut.' : 'Les statuts de tes amis apparaîtront ici.'));
+  if (mutedGroups.length) {
+    nodes.push(h('button', { type: 'button', class: 'muted-toggle', id: 'mutedToggle', 'aria-expanded': String(!!state.showMutedStatuses), onclick: () => { state.showMutedStatuses = !state.showMutedStatuses; renderStatuses(); } },
+      `🔕 Masqués (${mutedGroups.length}) `, state.showMutedStatuses ? '▴' : '▾'));
+    if (state.showMutedStatuses) nodes.push(...mutedGroups.map(statusRow));
+  }
+  if (all.length) nodes.push(h('p', { class: 'status-tip' }, 'Astuce : appui long sur un statut pour masquer les statuts de cet ami.'));
   $('#tab-status').replaceChildren(...nodes);
+}
+
+// ---- Masquer les statuts d'un ami (il n'en sait rien, on peut annuler) ----
+const isStatusMuted = (id) => (state.statusMuted || []).includes(id);
+async function setStatusMuted(user, muted) {
+  try {
+    const res = await emit('status:mute', { userId: user.id, muted });
+    state.statusMuted = res.muted;
+    renderStatuses();
+    if (story.userId === user.id) {
+      $('#storyMute').textContent = muted ? '🔔' : '🔕';
+      $('#storyMute').title = muted ? 'Afficher à nouveau ses statuts' : 'Masquer ses statuts';
+    }
+    if (modalRender) modalRender();
+    toast(muted ? `Statuts de ${user.username} masqués` : `Statuts de ${user.username} à nouveau affichés`);
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+}
+function statusMuteRow(user) {
+  const muted = isStatusMuted(user.id);
+  const b = h('button', { type: 'button', class: 'sheet-action', id: 'statusMuteRow' },
+    muted ? `🔔 Afficher à nouveau les statuts de ${user.username}` : `🔕 Masquer les statuts de ${user.username}`);
+  // (la fiche d'un ami n'a pas de modalRender : on remplace juste le bouton)
+  b.onclick = async () => { if (await setStatusMuted(user, !muted) && b.isConnected) b.replaceWith(statusMuteRow(user)); };
+  return b;
+}
+function openStatusActions(user) {
+  modalRender = () => showModal(user.username, [
+    h('div', { class: 'sheet-head' }, avatar(user, 64), h('div', { class: 'name' }, user.username)),
+    statusMuteRow(user),
+    h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openStory(user.id); } }, '👁 Voir ses statuts'),
+    h('p', { class: 'muted sheet-note' }, `${user.username} ne sera pas prévenu. Ses statuts restent dans « Masqués », en bas de l'onglet.`),
+  ]);
+  modalRender();
 }
 
 // ---- Qui voit mes statuts : tous mes amis, sauf ceux que je coche ----
@@ -4578,6 +4629,9 @@ function showStoryItem() {
   $('#storyBars').replaceChildren(...g.items.map((_, i) => h('div', {}, h('span', { style: `width:${i < story.index ? 100 : 0}%` }))));
   $('#storyAuthor').replaceChildren(avatar(g.user, 40), h('div', {}, h('div', { class: 'name' }, isMine ? 'Mon statut' : g.user.username), h('div', { class: 'sub' }, ago(item.at))));
   $('#storyDelete').classList.toggle('hidden', !isMine);
+  $('#storyMute').classList.toggle('hidden', isMine);
+  $('#storyMute').textContent = isStatusMuted(g.user.id) ? '🔔' : '🔕';
+  $('#storyMute').title = isStatusMuted(g.user.id) ? 'Afficher à nouveau ses statuts' : 'Masquer ses statuts';
   $('#statusViewer').style.background = item.image || item.video ? '#111' : item.bg;
   cancelAnimationFrame(story.raf);
   stopStoryVideo();
@@ -4686,6 +4740,10 @@ function closeStory() {
 $('#storyNext').onclick = nextStory;
 $('#storyPrev').onclick = prevStory;
 $('#storyClose').onclick = closeStory;
+$('#storyMute').onclick = () => {
+  const g = state.statusGroups.find((x) => x.user.id === story.userId);
+  if (g) setStatusMuted(g.user, !isStatusMuted(g.user.id));
+};
 $('#storyDelete').onclick = async () => {
   const g = state.statusGroups.find((x) => x.user.id === story.userId);
   const item = g?.items[story.index];

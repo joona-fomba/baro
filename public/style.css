@@ -270,6 +270,12 @@ div.squote-thumb.voice { font-size: 20px; }
 .story-reply input:focus { border-color: #fff; background: rgba(0,0,0,.45); }
 .story-reply-send { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #fff; color: var(--brand-dark, #4527a0); font-size: 18px; }
 .story-reply-send:disabled { opacity: .5; }
+/* Statuts masqués : section repliable en bas de l'onglet */
+.muted-toggle { display: block; width: 100%; text-align: left; padding: 14px 16px 8px; font-size: 13px; font-weight: 700; color: var(--muted, #667781); text-transform: uppercase; letter-spacing: .3px; }
+.row.status-muted { opacity: .6; }
+.status-tip { text-align: center; font-size: 12px; color: var(--muted, #667781); margin: 18px 16px; }
+.sheet-note { font-size: 13px; padding: 4px 20px 12px; margin: 0; }
+
 /* « Qui voit mes statuts » (onglet Statuts) */
 .status-privacy { display: block; width: calc(100% - 24px); margin: 2px 12px 8px; padding: 10px 14px; text-align: left; border-radius: 10px; background: var(--bg, #f0f2f5); color: var(--muted, #667781); font-size: 14px; }
 .status-privacy b { color: var(--text, #111); }
