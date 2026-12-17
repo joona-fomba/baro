@@ -152,6 +152,8 @@ const png = (color) => {
   fs.rmSync(dataDir, { recursive: true, force: true });
   fs.mkdirSync(dataDir);
   await start({}, 'server.js');
+  // (la ligne « Données gardées… » arrive juste après « Baro est lancé » : on l'attend un peu)
+  for (let i = 0; i < 30 && !/Données gardées dans Supabase/.test(srv.out); i++) await sleep(100);
   await assert(/récupéré : db\.json/.test(srv.out) && /Données gardées dans Supabase/.test(srv.out), 'node server.js : données récupérées dans Supabase aussi');
   const relog = await fetch(URL + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'awa', password: 'secret-awa' }) }).then((r) => r.json());
   await assert(!!relog.token, 'node server.js : connexion avec le compte existant');

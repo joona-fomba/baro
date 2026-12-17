@@ -176,4 +176,9 @@ const friendsOf = async (s) => (await call(s, 'init')).friends.map((f) => f.user
   console.log('\nTOUT PASSE (lien d\'invitation)');
   await cleanup();
   process.exit(0);
-})().catch(async (e) => { console.error('ERREUR', e); await cleanup(); process.exit(1); });
+})().catch(async (e) => {
+  console.error('ERREUR', e);
+  if (srv) console.error('--- fin du journal du serveur ---\n' + srv.out.slice(-3000) + (srv.exitCode !== null ? `\n(serveur arrêté, code ${srv.exitCode})` : ''));
+  await cleanup();
+  process.exit(1);
+});

@@ -82,6 +82,16 @@ function dayLabel(t) {
   if (sameDay(t, Date.now() - 864e5)) return 'Hier';
   return new Date(t).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+// « vu à 14:32 », « vu hier à 9:05 », « vu lundi à 18:40 », « vu le 03/11 »
+function lastSeenLabel(t) {
+  if (!t) return 'hors ligne';
+  if (sameDay(t, Date.now())) return `vu à ${hhmm(t)}`;
+  if (sameDay(t, Date.now() - 864e5)) return `vu hier à ${hhmm(t)}`;
+  if (Date.now() - t < 6 * 864e5) return `vu ${new Date(t).toLocaleDateString('fr-FR', { weekday: 'long' })} à ${hhmm(t)}`;
+  return `vu le ${new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}`;
+}
+const presenceLabel = (u) => (u.online ? 'en ligne' : lastSeenLabel(u.lastSeen));
+
 function ago(t) {
   const min = Math.round((Date.now() - t) / 60000);
   if (min < 1) return "à l'instant";
@@ -795,10 +805,11 @@ function connect() {
   });
 
   socket.on('friends:changed', () => refresh().catch(() => {}));
-  socket.on('presence', ({ id, online }) => {
+  socket.on('presence', ({ id, online, lastSeen }) => {
     const f = friend(id);
     if (!f) return;
     f.online = online;
+    if (!online) f.lastSeen = lastSeen || null;
     renderChats();
     renderFriends();
     if (state.active?.key === f.key) renderChatHead();
@@ -1317,6 +1328,33 @@ function openAboutEditor() {
 }
 $('#aboutBtn').onclick = openAboutEditor;
 
+// ---- Réglage « Vu à… » : montrer ou cacher l'heure de ma dernière connexion ----
+function openLastSeenSettings() {
+  modalRender = null;
+  const choice = (hide, title, sub) => h('label', { class: 'row theme-option' },
+    h('input', { type: 'radio', name: 'lastSeen', value: hide ? 'hide' : 'show', checked: !!state.me.hideLastSeen === hide }),
+    h('div', { class: 'body' }, h('div', { class: 'name' }, title), h('div', { class: 'preview' }, sub)));
+  const save = h('button', { type: 'button', class: 'primary', id: 'lastSeenSave' }, 'Enregistrer');
+  save.onclick = async () => {
+    const hide = $('#modalCard input[name="lastSeen"]:checked')?.value === 'hide';
+    try {
+      const r = await emit('privacy:lastSeen', { hide });
+      state.me = { ...state.me, hideLastSeen: r.hideLastSeen };
+      closeModal();
+      toast(r.hideLastSeen ? "Ton heure « vu à… » est cachée" : "Tes amis voient à nouveau « vu à… »");
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  showModal('« Vu à… »', [
+    h('p', { class: 'muted' }, 'Quand tu quittes Baro, tes amis voient sous ton nom l\'heure de ta dernière connexion (par ex. « vu à 14:32 »).'),
+    choice(false, 'Montrer à mes amis', 'Tu vois aussi l\'heure de tes amis'),
+    choice(true, 'Cacher', 'Personne ne voit ton heure… et tu ne vois plus celle des autres'),
+    h('p', { class: 'muted note' }, '« En ligne » reste visible quand Baro est ouvert.'),
+  ], [h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'Annuler'), save]);
+}
+$('#lastSeenBtn').onclick = openLastSeenSettings;
+
 async function logout() {
   // Position en direct : arrêtée pour tout le monde avant de partir
   await Promise.all([...liveShares.keys()].map((id) => emit('location:stop', { id }).catch(() => {})));
@@ -1768,7 +1806,7 @@ function renderChatHead() {
   let sub = typingText(c);
   if (!sub) sub = isGroup(c)
     ? [...c.members].sort(byName).map((m) => (m.id === state.me.id ? 'Toi' : m.username)).join(', ')
-    : c.online ? 'en ligne' : 'hors ligne';
+    : presenceLabel(c);
   const peer = $('#chatPeer');
   peer.replaceChildren(zoomConv(c, 40), h('div', { style: 'min-width:0' },
     h('div', { class: 'name' }, convName(c), c.ephemeral ? h('span', { class: 'eph-badge', title: 'Messages éphémères : ' + EPHEMERAL_LABEL[c.ephemeral] }, ' ⏱️') : null,
@@ -4347,7 +4385,7 @@ function renderFriends() {
   [...state.friends].sort(byName).forEach((f) => nodes.push(h('div', { class: 'row' },
     h('div', { class: f.online ? 'dot-online' : '' }, zoomUser(f, 40)),
     h('div', { class: 'body' }, h('div', { class: 'name' }, f.username),
-      h('div', { class: 'preview' }, f.about ? h('span', { class: 'friend-about' }, f.about) : (f.online ? 'en ligne' : 'hors ligne'))),
+      h('div', { class: 'preview' }, f.about ? h('span', { class: 'friend-about' }, f.about) : presenceLabel(f))),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'small-btn ghost', onclick: () => openChatFromFriends(f.id) }, 'Discuter'),
       h('button', { type: 'button', class: 'small-btn ghost', title: 'Plus d\'options', onclick: () => openUserSheet(f) }, '⋯')))));

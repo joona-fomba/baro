@@ -330,6 +330,14 @@ function leaveGroup(g, userId, reason = `${uname(userId)} a quitté le groupe`) 
   return addSystemMessage(g, userId, text);
 }
 
+// « Vu à 14:32 » : heure de la dernière déconnexion d'un ami. Réciproque, comme ailleurs :
+// qui cache la sienne ne voit pas non plus celle des autres.
+function lastSeenFor(viewerId, userId) {
+  const viewer = userById(viewerId), u = userById(userId);
+  if (!viewer || !u || viewer.hideLastSeen || u.hideLastSeen) return null;
+  return u.lastSeen || null;
+}
+
 function friendsState(uid) {
   const friends = friendIds(uid)
     .map((fid) => {
@@ -337,6 +345,7 @@ function friendsState(uid) {
       return {
         ...publicUser(userById(fid)),
         online: online.has(fid),
+        lastSeen: online.has(fid) ? null : lastSeenFor(uid, fid),
         last: msgView(conv[conv.length - 1]) || null,
         unread: conv.filter((m) => m.to === uid && !m.readAt && !m.deleted && !m.system).length,
         ephemeral: findFriendship(uid, fid)?.ephemeral || 0,
@@ -949,7 +958,7 @@ io.on('connection', (socket) => {
   on('init', () => {
     const moderator = isModerator(userById(uid));
     return {
-      me: { ...publicUser(userById(uid)), moderator },
+      me: { ...publicUser(userById(uid)), moderator, hideLastSeen: !!userById(uid).hideLastSeen },
       openReports: moderator ? db.reports.filter((r) => r.status === 'open').length : 0,
       muted: activeMutes(userById(uid)),
       archived: userById(uid).archived || {},
@@ -1986,6 +1995,16 @@ io.on('connection', (socket) => {
     return { me: publicUser(user) };
   });
 
+  on('privacy:lastSeen', ({ hide }) => {
+    limit('profile');
+    const user = userById(uid);
+    if (hide) user.hideLastSeen = true;
+    else delete user.hideLastSeen;
+    save();
+    toUsers(uid, ...friendIds(uid)).emit('friends:changed'); // chacun recharge les heures visibles
+    return { hideLastSeen: !!user.hideLastSeen };
+  });
+
   on('profile:about', ({ about }) => {
     limit('profile');
     const user = userById(uid);
@@ -2080,7 +2099,13 @@ io.on('connection', (socket) => {
     const n = (online.get(uid) || 1) - 1;
     if (n > 0) return online.set(uid, n);
     online.delete(uid);
-    if (userById(uid)) notifyFriends(uid, 'presence', { id: uid, online: false });
+    const me = userById(uid);
+    if (me) {
+      me.lastSeen = Date.now();
+      save();
+      // Chaque ami reçoit l'heure… ou rien, selon les réglages des deux
+      for (const fid of friendIds(uid)) toUsers(fid).emit('presence', { id: uid, online: false, lastSeen: lastSeenFor(fid, uid) });
+    }
   });
 });
 
