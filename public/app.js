@@ -4260,30 +4260,30 @@ function renderStatuses() {
 
 // Lecteur de statuts
 const STORY_DURATION = 5000;
-const story = { userId: null, index: 0, start: 0, raf: null, video: null, muted: false };
+const story = { userId: null, index: 0, start: 0, raf: null, media: null, muted: false };
 
-// Statut vidéo : on arrête la vidéo précédente (sinon le son continue)
+// Statut vidéo ou vocal : on arrête le précédent (sinon le son continue)
 function stopStoryVideo() {
-  if (!story.video) return;
-  story.video.pause();
-  story.video.removeAttribute('src');
-  story.video.load();
-  story.video = null;
+  if (!story.media) return;
+  story.media.pause();
+  story.media.removeAttribute('src');
+  story.media.load();
+  story.media = null;
 }
 function renderStorySound() {
-  $('#storySound').classList.toggle('hidden', !story.video);
+  $('#storySound').classList.toggle('hidden', !story.media);
   $('#storySound').textContent = story.muted ? '🔇' : '🔊';
   $('#storySound').title = story.muted ? 'Activer le son' : 'Couper le son';
 }
 $('#storySound').onclick = () => {
   story.muted = !story.muted;
-  if (story.video) story.video.muted = story.muted;
+  if (story.media) story.media.muted = story.muted;
   renderStorySound();
 };
 document.addEventListener('visibilitychange', () => {
-  if (!story.video) return;
-  if (document.visibilityState === 'hidden') story.video.pause();
-  else if (!locked) story.video.play().catch(() => {});
+  if (!story.media) return;
+  if (document.visibilityState === 'hidden') story.media.pause();
+  else if (!locked) story.media.play().catch(() => {});
 });
 
 function openStory(userId) {
@@ -4309,12 +4309,27 @@ function showStoryItem() {
   stopStoryVideo();
   const caption = item.text ? h('div', { class: 'caption' }, item.text) : null;
   let v = null;
+  const isAudio = !!item.audio && !item.video;
+  let listenBtn = null;
   if (item.video) {
     v = h('video', { src: item.video, playsinline: true, preload: 'auto' });
     if (item.poster) v.poster = item.poster;
     v.muted = story.muted;
-    story.video = v;
+    story.media = v;
     $('#storyContent').replaceChildren(h('div', {}, v, caption));
+  } else if (isAudio) {
+    // Statut vocal : le son, sur le fond de couleur choisi, avec une grosse icône 🎤
+    v = h('audio', { src: item.audio, preload: 'auto' });
+    v.muted = story.muted;
+    story.media = v;
+    listenBtn = h('button', { type: 'button', class: 'story-listen hidden' }, '▶ Appuie pour écouter');
+    listenBtn.onclick = () => { v.play().catch(() => {}); listenBtn.classList.add('hidden'); };
+    $('#storyContent').replaceChildren(h('div', { class: 'story-voice' },
+      h('div', { class: 'story-voice-icon' }, '🎤'),
+      h('div', { class: 'story-voice-time' }, `Statut vocal · ${fmtDuration(item.d)}`),
+      listenBtn, caption, v));
+    v.onplay = () => $('#storyContent .story-voice')?.classList.add('playing');
+    v.onpause = () => $('#storyContent .story-voice')?.classList.remove('playing');
   } else {
     $('#storyContent').replaceChildren(item.image
       ? h('div', {}, h('img', { src: item.image, alt: '' }), caption)
@@ -4330,21 +4345,23 @@ function showStoryItem() {
 
   const bar = $('#storyBars').children[story.index].firstChild;
   story.start = performance.now();
-  let timed = !v; // photo / texte : 5 s ; vidéo : suit la lecture
+  let timed = !v; // photo / texte : 5 s ; vidéo / vocal : suit la lecture
   if (v) {
     const shown = story.index;
-    v.onended = () => story.video === v && story.index === shown && nextStory();
+    v.onended = () => story.media === v && story.index === shown && nextStory();
     v.onerror = () => {
-      if (story.video !== v) return;
-      $('#storyContent').replaceChildren(h('div', { class: 'text' }, '⚠️ Vidéo illisible sur cet appareil'), caption || '');
-      story.video = null;
+      if (story.media !== v) return;
+      $('#storyContent').replaceChildren(h('div', { class: 'text' }, isAudio ? '⚠️ Son illisible sur cet appareil' : '⚠️ Vidéo illisible sur cet appareil'), caption || '');
+      story.media = null;
       renderStorySound();
       story.start = performance.now();
       timed = true;
     };
     v.play().catch(() => {
-      // Le navigateur refuse le son sans geste de l'utilisateur : on lit sans le son
-      if (story.video !== v) return;
+      if (story.media !== v) return;
+      // Un statut vocal sans son n'a pas de sens : on attend un appui
+      if (isAudio) return listenBtn.classList.remove('hidden');
+      // Le navigateur refuse le son sans geste de l'utilisateur : on lit la vidéo sans le son
       story.muted = true;
       v.muted = true;
       renderStorySound();
@@ -4401,9 +4418,110 @@ $('#storyDelete').onclick = async () => {
 // Création de statut
 const STATUS_COLORS = ['#4a5fd8', '#6a1b9a', '#c62828', '#ef6c00', '#2e7d32', '#1565c0', '#37474f'];
 const STATUS_VIDEO_SECONDS = 60; // comme sur le serveur
-const composer = { color: 0, image: null, video: null, busy: null };
+const STATUS_VOICE_SECONDS = 60; // comme sur le serveur
+const composer = { color: 0, image: null, video: null, audio: null, rec: null, busy: null };
+
+// ---- Statut vocal : enregistrement au micro dans la fenêtre « nouveau statut » ----
+function stopComposerRec(keep) {
+  const r = composer.rec;
+  if (!r) return Promise.resolve(null);
+  composer.rec = null;
+  clearInterval(r.timer);
+  const d = Math.min((Date.now() - r.start) / 1000, STATUS_VOICE_SECONDS);
+  return new Promise((resolve) => {
+    r.recorder.onstop = () => {
+      r.stream.getTracks().forEach((t) => t.stop());
+      resolve(keep ? { blob: new Blob(r.chunks, { type: (r.recorder.mimeType || 'audio/webm').split(';')[0] }), d } : null);
+    };
+    if (r.recorder.state === 'inactive') r.recorder.onstop();
+    else r.recorder.stop();
+  });
+}
+function clearComposerAudio() {
+  stopComposerRec(false);
+  if (composer.audio) URL.revokeObjectURL(composer.audio.url);
+  composer.audio = null;
+  $('#composeVoice').querySelector('audio')?.pause();
+  $('#composeVoice').replaceChildren();
+  $('#composeVoice').classList.add('hidden');
+}
+function renderComposerVoice() {
+  const box = $('#composeVoice');
+  box.classList.remove('hidden');
+  if (composer.rec) {
+    const time = h('div', { class: 'svrec-time', id: 'composeRecTime' }, `0:00 / ${fmtDuration(STATUS_VOICE_SECONDS)}`);
+    box.replaceChildren(time, h('p', { class: 'compose-note' }, 'Parle maintenant…'),
+      h('div', { class: 'row-btns' },
+        h('button', { type: 'button', id: 'composeRecStop', onclick: finishComposerRec }, '⏹ Terminer'),
+        h('button', { type: 'button', onclick: () => { clearComposerAudio(); composerVoiceDone(); } }, '✕ Annuler')));
+  } else if (composer.audio) {
+    box.replaceChildren(h('div', {}, `🎤 Statut vocal · ${fmtDuration(composer.audio.d)}`),
+      h('audio', { src: composer.audio.url, controls: true, preload: 'auto' }),
+      h('div', { class: 'row-btns' },
+        h('button', { type: 'button', onclick: () => { clearComposerAudio(); startComposerRec(); } }, '🔄 Recommencer'),
+        h('button', { type: 'button', onclick: () => { clearComposerAudio(); composerVoiceDone(); } }, '🗑 Supprimer')));
+  }
+}
+// Retour à un statut texte (fond coloré, grand texte)
+function composerVoiceDone() {
+  $('#composeBody').classList.remove('has-image');
+  $('#composeText').placeholder = 'Écris un statut…';
+  $('#statusComposer').style.background = STATUS_COLORS[composer.color];
+}
+async function startComposerRec() {
+  if (composer.rec || composer.busy) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    return toast(window.isSecureContext
+      ? "Ton navigateur ne permet pas d'enregistrer"
+      : "L'enregistrement nécessite https : ouvre Baro avec son adresse sécurisée");
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    return toast(e.name === 'NotAllowedError' ? 'Autorise le micro pour Baro afin de pouvoir enregistrer' : 'Micro introuvable ou déjà utilisé');
+  }
+  if ($('#statusComposer').classList.contains('hidden') || composer.rec) return stream.getTracks().forEach((t) => t.stop());
+  stopVoice();
+  clearComposerMedia();
+  const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  const recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 48000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  composer.rec = { recorder, stream, chunks, start: Date.now() };
+  recorder.start(1000);
+  $('#composeBody').classList.add('has-image');
+  $('#composeText').placeholder = 'Ajoute une légende…';
+  $('#statusComposer').style.background = STATUS_COLORS[composer.color];
+  renderComposerVoice();
+  composer.rec.timer = setInterval(() => {
+    if (!composer.rec) return;
+    const s = (Date.now() - composer.rec.start) / 1000;
+    const el = $('#composeRecTime');
+    if (el) el.textContent = `${fmtDuration(s)} / ${fmtDuration(STATUS_VOICE_SECONDS)}`;
+    if (s >= STATUS_VOICE_SECONDS) finishComposerRec();
+  }, 250);
+}
+async function finishComposerRec() {
+  const a = await stopComposerRec(true);
+  if (!a) return;
+  if (a.d < 1 || !a.blob.size) {
+    clearComposerAudio();
+    composerVoiceDone();
+    return toast('Trop court : touche 🎤, parle, puis touche ⏹ Terminer');
+  }
+  composer.audio = { ...a, url: URL.createObjectURL(a.blob) };
+  renderComposerVoice();
+}
+$('#composeMic').onclick = startComposerRec;
+// Le type exact que le serveur accepte pour un statut vocal
+function audioMime(blob) {
+  const t = (blob.type || '').split(';')[0].toLowerCase();
+  return { 'audio/webm': 'audio/webm', 'video/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/mp4': 'audio/mp4', 'audio/x-m4a': 'audio/mp4' }[t] || null;
+}
 
 function clearComposerMedia() {
+  clearComposerAudio();
   composer.image = null;
   if (composer.video) URL.revokeObjectURL(composer.video.el.src);
   composer.video = null;
@@ -4440,7 +4558,7 @@ function openComposer() {
 $('#composeClose').onclick = closeComposer;
 $('#composeColor').onclick = () => {
   composer.color = (composer.color + 1) % STATUS_COLORS.length;
-  if (!composer.image && !composer.video) $('#statusComposer').style.background = STATUS_COLORS[composer.color];
+  if (!composer.image && !composer.video) $('#statusComposer').style.background = STATUS_COLORS[composer.color]; // texte ou vocal
 };
 // Choisir une photo OU une vidéo
 function pickMedia() {
@@ -4452,7 +4570,7 @@ function pickMedia() {
   });
 }
 $('#composePhoto').onclick = async () => {
-  if (composer.busy) return;
+  if (composer.busy || composer.rec) return;
   const file = await pickMedia();
   if (!file) return;
   if (file.type.startsWith('video/')) return composeWithVideo(file);
@@ -4512,9 +4630,11 @@ function videoMime(blob, name = '') {
 }
 $('#composePublish').onclick = async () => {
   const text = $('#composeText').value.trim();
-  if (!text && !composer.image && !composer.video) return toast('Écris un texte ou ajoute une photo ou une vidéo');
+  if (composer.rec) return toast("Termine d'abord l'enregistrement (⏹ Terminer)");
+  if (!text && !composer.image && !composer.video && !composer.audio) return toast('Écris un texte ou ajoute une photo, une vidéo ou un vocal');
   const btn = $('#composePublish');
   const cv = composer.video;
+  const ca = composer.audio;
   const abort = new AbortController();
   composer.busy = abort;
   btn.disabled = true;
@@ -4539,9 +4659,17 @@ $('#composePublish').onclick = async () => {
       payload.poster = cv.poster;
       payload.d = Math.round(cv.d * 10) / 10;
       payload.image = null;
+    } else if (ca) {
+      const mime = audioMime(ca.blob);
+      if (!mime) throw new Error("Format d'enregistrement non pris en charge par ce navigateur");
+      btn.textContent = 'Publication…';
+      const data = await blobToDataUrl(ca.blob);
+      payload.audio = 'data:' + mime + data.slice(data.indexOf(';base64,'));
+      payload.d = Math.round(ca.d * 10) / 10;
+      payload.image = null;
     }
     if (abort.signal.aborted) return;
-    await emit('status:post', payload, cv ? 180000 : 15000);
+    await emit('status:post', payload, cv || ca ? 180000 : 15000);
     if (abort.signal.aborted) return;
     composer.busy = null;
     closeComposer();

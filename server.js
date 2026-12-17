@@ -75,7 +75,21 @@ function writeDb() {
   clearTimeout(saveTimer);
   saveTimer = null;
   fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db));
-  fs.renameSync(DB_FILE + '.tmp', DB_FILE);
+  // Sous Windows, le remplacement échoue si un autre programme (antivirus, sauvegarde…) lit
+  // le fichier à cet instant : on réessaie un peu plus tard au lieu d'arrêter le serveur.
+  for (let i = 0; ; i++) {
+    try {
+      fs.renameSync(DB_FILE + '.tmp', DB_FILE);
+      break;
+    } catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || i >= 4) {
+        console.error('⚠️  Sauvegarde de la base reportée :', e.code || e.message);
+        saveTimer = setTimeout(writeDb, 1000);
+        return;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); // courte pause, puis on réessaie
+    }
+  }
   cloud.saved('db.json');
 }
 function save() {
@@ -119,7 +133,23 @@ function saveVideo(dataUrl) {
   return '/uploads/' + name;
 }
 const STATUS_VIDEO_SECONDS = 60;
-const statusFiles = (s) => [s.image, s.video, s.poster].filter(Boolean);
+const MAX_STATUS_AUDIO = 3 * 1024 * 1024; // 60 s de voix ≈ 400 Ko : large marge
+// Statut vocal (non chiffré, comme les autres statuts) : on vérifie que c'est bien un fichier son
+function saveAudio(dataUrl) {
+  const m = /^data:audio\/(webm|ogg|mp4)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('Enregistrement invalide');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > MAX_STATUS_AUDIO) throw new Error('Enregistrement trop lourd (3 Mo max)');
+  const ok = m[1] === 'webm' ? buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3
+    : m[1] === 'ogg' ? buf.toString('latin1', 0, 4) === 'OggS'
+      : buf.length > 12 && buf.toString('latin1', 4, 8) === 'ftyp';
+  if (!ok) throw new Error('Enregistrement invalide');
+  const name = newId() + '.' + (m[1] === 'mp4' ? 'm4a' : m[1] === 'ogg' ? 'ogg' : 'weba');
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  cloud.saved('uploads/' + name);
+  return '/uploads/' + name;
+}
+const statusFiles = (s) => [s.image, s.video, s.poster, s.audio].filter(Boolean);
 
 // ---------- Chiffrement de bout en bout ----------
 // Le serveur ne voit jamais le contenu des messages chiffrés : il stocke une « enveloppe » opaque
@@ -668,7 +698,7 @@ app.use('/uploads', express.static(UPLOAD_DIR));
 if (cloud.enabled) {
   app.get('/uploads/:name', async (req, res) => {
     const name = req.params.name;
-    if (!/^[\w-]{1,80}\.(bin|jpg|png|gif|webp|mp4|webm|mov)$/.test(name)) return res.sendStatus(404);
+    if (!/^[\w-]{1,80}\.(bin|jpg|png|gif|webp|mp4|webm|mov|weba|ogg|m4a)$/.test(name)) return res.sendStatus(404);
     try {
       if (!(await cloud.fetchToCache('uploads/' + name))) return res.sendStatus(404);
       res.sendFile(path.join(UPLOAD_DIR, name));
@@ -1537,6 +1567,7 @@ io.on('connection', (socket) => {
             image: s.image,
             video: s.video || null,
             poster: s.poster || null,
+            audio: s.audio || null,
             d: s.d || null,
             bg: s.bg,
             at: s.at,
@@ -1548,14 +1579,16 @@ io.on('connection', (socket) => {
     return { groups };
   });
 
-  on('status:post', ({ text, image, bg, video, poster, d }) => {
+  on('status:post', ({ text, image, bg, video, poster, audio, d }) => {
     const clean = String(text || '').trim().slice(0, 500);
-    if (!clean && !image && !video) throw new Error('Statut vide');
-    if (image && video) throw new Error('Une photo OU une vidéo par statut');
+    if (!clean && !image && !video && !audio) throw new Error('Statut vide');
+    if ([image, video, audio].filter(Boolean).length > 1) throw new Error('Une photo OU une vidéo OU un vocal par statut');
     const dur = Number(d);
     if (video && !(dur > 0 && dur <= STATUS_VIDEO_SECONDS + 1)) throw new Error(`Vidéo trop longue : ${STATUS_VIDEO_SECONDS} secondes maximum`);
+    if (audio && !(dur > 0 && dur <= STATUS_VIDEO_SECONDS + 1)) throw new Error(`Vocal trop long : ${STATUS_VIDEO_SECONDS} secondes maximum`);
     limit('status');
     if (video) limit('video');
+    if (audio) limit('voice');
     const now = Date.now();
     const s = {
       id: newId(),
@@ -1572,6 +1605,10 @@ io.on('connection', (socket) => {
       try {
         s.poster = poster ? saveImage(poster) : null;
       } catch { s.poster = null; } // miniature ratée : la vidéo reste
+      s.d = Math.round(dur * 10) / 10;
+    }
+    if (audio) {
+      s.audio = saveAudio(audio);
       s.d = Math.round(dur * 10) / 10;
     }
     db.statuses.push(s);
