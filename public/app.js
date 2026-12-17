@@ -1433,7 +1433,9 @@ $('#deleteAccount').onclick = async () => {
 
 // ---------- Fenêtre modale ----------
 let modalRender = null; // fonction de rendu à rappeler quand les données changent
+let gs = null; // 🔍 recherche globale ouverte : { q, index: Map(clé -> { c, msgs }), done, scanned, total, run, timer }
 function showModal(title, body, foot) {
+  $('#modalCard').classList.remove('gs-card'); // (taille spéciale de la recherche globale)
   // (sans pied de fenêtre, on ne passe rien : replaceChildren afficherait « null »)
   $('#modalCard').replaceChildren(
     h('div', { class: 'modal-head' }, h('h2', {}, title), h('button', { type: 'button', class: 'icon-btn', title: 'Fermer', onclick: closeModal }, '✕')),
@@ -1444,6 +1446,8 @@ function showModal(title, body, foot) {
 function closeModal() {
   modalRender = null;
   infoFor = null;
+  gs = null; // 🔍 recherche globale fermée : on arrête de charger l'historique
+  $('#modalCard').classList.remove('gs-card');
   $('#modal').classList.add('hidden');
   $('#modalCard').replaceChildren();
 }
@@ -2895,8 +2899,9 @@ function closeSearch() {
   if (state.active) renderMessages(false);
 }
 // Texte d'une bulle avec les mots recherchés surlignés (sans tenir compte des accents ni des majuscules)
-function highlight(text) {
-  const q = msgSearch.open ? fold(msgSearch.q.trim()) : '';
+const highlight = (text) => highlightIn(text, msgSearch.open ? msgSearch.q : '');
+function highlightIn(text, query) {
+  const q = fold((query || '').trim());
   if (!q) return text;
   let folded = '';
   const pos = []; // position dans le texte d'origine de chaque caractère « plié »
@@ -2930,6 +2935,127 @@ $('#msgSearchInput').addEventListener('keydown', (e) => {
 $('#msgSearchUp').onclick = () => moveSearch(-1);
 $('#msgSearchDown').onclick = () => moveSearch(1);
 $('#msgSearchClose').onclick = closeSearch;
+
+// ---------- 🔍 Chercher dans toutes les discussions ----------
+// Les messages sont chiffrés : le serveur ne peut pas chercher. On charge l'historique de chaque discussion
+// et on le déchiffre ici, sur l'appareil (une fois par ouverture de la recherche), puis on filtre à chaque lettre.
+const GS_MAX_RESULTS = 100;
+const GS_MAX_PER_CONV = 5000; // messages lus au maximum par discussion
+function openGlobalSearch() {
+  modalRender = null;
+  gs = { q: '', index: new Map(), done: false, scanned: 0, total: 0, run: 0, timer: null };
+  const input = h('input', { type: 'search', class: 'gs-input', id: 'gsInput', placeholder: 'Un mot, un prénom, une adresse…', autocomplete: 'off', enterkeyhint: 'search' });
+  const results = h('div', { class: 'gs-results', id: 'gsResults' });
+  input.addEventListener('input', () => { clearTimeout(gs.timer); gs.timer = setTimeout(() => { gs.q = input.value; renderGlobalResults(); }, 200); });
+  showModal('🔍 Chercher dans les discussions', [input, h('p', { class: 'gs-status', id: 'gsStatus' }), results]);
+  $('#modalCard').classList.add('gs-card');
+  input.focus();
+  buildGlobalIndex(gs);
+}
+// Charge et déchiffre l'historique de toutes les discussions, la plus récente d'abord
+async function buildGlobalIndex(s) {
+  const convs = conversations().slice().sort((a, b) => (b.last?.at || 0) - (a.last?.at || 0));
+  s.total = convs.length;
+  for (const c of convs) {
+    if (gs !== s) return; // recherche fermée
+    try {
+      const target = readTarget(c);
+      const first = await emit('messages:get', target);
+      let msgs = first.messages;
+      await decryptTexts(msgs);
+      s.index.set(c.key, { c, msgs });
+      if (gs === s) renderGlobalResults();
+      let done = msgs.length < 200;
+      while (!done && gs === s && msgs.length < GS_MAX_PER_CONV) {
+        const d = await emit('messages:older', { ...target, before: msgs[0].id, at: msgs[0].at, limit: 300 });
+        await decryptTexts(d.messages);
+        msgs = [...d.messages, ...msgs];
+        s.index.set(c.key, { c, msgs });
+        done = d.done || !d.messages.length;
+        if (gs === s) renderGlobalResults();
+      }
+    } catch (e) {
+      if (gs === s && !socket?.connected) { s.error = 'Pas de connexion : résultats incomplets'; break; }
+      // une discussion illisible (quittée entre-temps…) ne bloque pas les autres
+    }
+    s.scanned++;
+    if (gs === s) renderGlobalStatus();
+  }
+  s.done = true;
+  if (gs === s) renderGlobalResults();
+}
+function renderGlobalStatus() {
+  const el = $('#gsStatus');
+  if (!el || !gs) return;
+  el.textContent = gs.error || (gs.done ? '' : `Recherche dans tes discussions… (${gs.scanned}/${gs.total})`);
+}
+// Extrait autour du mot trouvé, pour les longs messages
+function gsSnippet(text, q) {
+  const one = text.replace(/\s+/g, ' ').trim();
+  const at = fold(one).indexOf(fold(q.trim()));
+  if (one.length <= 90 || at < 40) return one.length > 90 ? one.slice(0, 90) + '…' : one;
+  let start = Math.max(0, at - 30);
+  let end = Math.min(one.length, start + 90);
+  // Couper entre deux mots plutôt qu'au milieu d'un mot
+  const sp = one.indexOf(' ', start);
+  if (sp >= 0 && sp < at) start = sp + 1;
+  const ep = one.lastIndexOf(' ', end);
+  if (end < one.length && ep > at + q.trim().length) end = ep;
+  return '…' + one.slice(start, end) + (end < one.length ? '…' : '');
+}
+function renderGlobalResults() {
+  const box = $('#gsResults');
+  if (!box || !gs) return;
+  renderGlobalStatus();
+  const q = fold(gs.q.trim());
+  if (!q) {
+    box.replaceChildren(h('p', { class: 'placeholder' }, 'Écris un mot pour le retrouver dans toutes tes discussions. Tout est cherché sur ton téléphone : les messages restent chiffrés.'));
+    return;
+  }
+  const found = [];
+  for (const { c, msgs } of gs.index.values()) {
+    for (const m of msgs) {
+      const text = searchableText(m, false);
+      if (text && fold(text).includes(q)) found.push({ c, m, text });
+    }
+  }
+  found.sort((x, y) => y.m.at - x.m.at); // les plus récents d'abord
+  const rows = found.slice(0, GS_MAX_RESULTS).map(({ c, m, text }) => {
+    const who = m.from === state.me.id ? 'Toi : ' : isGroup(c) ? `${memberName(c, m.from)} : ` : '';
+    return h('button', { type: 'button', class: 'row gs-row', 'data-id': m.id, onclick: () => openGlobalResult(c, m) },
+      convAvatar(c, 40),
+      h('div', { class: 'body' },
+        h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), h('span', { class: 'time' }, shortTime(m.at))),
+        h('div', { class: 'gs-text' }, who, highlightIn(gsSnippet(text, gs.q), gs.q))));
+  });
+  const n = found.length;
+  box.replaceChildren(
+    h('p', { class: 'gs-count' }, n ? `${n > GS_MAX_RESULTS ? `${GS_MAX_RESULTS} plus récents sur ${n}` : n} message${n > 1 ? 's' : ''} trouvé${n > 1 ? 's' : ''}` : gs.done ? 'Aucun message trouvé' : 'Recherche…'),
+    ...rows);
+}
+// Ouvre la discussion du résultat et montre le message (en remontant l'historique si besoin)
+async function openGlobalResult(c, m) {
+  const q = gs?.q || '';
+  closeModal();
+  gs = null;
+  await openChat(c.key);
+  if (state.active?.key !== c.key) return;
+  // Mots surlignés dans la discussion (barre 🔍 de la discussion ouverte, placée sur CE message)
+  openSearch();
+  $('#msgSearchInput').value = q;
+  msgSearch.q = q;
+  renderMessages(false);
+  await jumpToMessage(m.id);
+  if (state.active?.key !== c.key) return;
+  await Promise.all(state.messages.map((x) => ensurePlain(x)));
+  await decryptTexts(hist.key === c.key ? hist.older : []);
+  if (state.active?.key !== c.key || msgSearch.q !== q) return;
+  updateMatches(false);
+  const i = msgSearch.ids.indexOf(m.id);
+  if (i >= 0) msgSearch.i = i;
+  renderSearchCount();
+}
+$('#globalSearchBtn').onclick = openGlobalSearch;
 
 async function pinMessage(m, pin) {
   try {
@@ -3944,7 +4070,13 @@ function voiceAudio(id, v) {
     a.preservesPitch = true; // voix accélérée mais pas aiguë
     const sync = () => updateVoiceUi(id, v);
     ['timeupdate', 'play', 'pause', 'ended'].forEach((ev) => a.addEventListener(ev, sync));
-    a.addEventListener('ended', () => { a.currentTime = 0; if (playingId === id) playingId = null; sync(); });
+    a.addEventListener('ended', () => {
+      a.currentTime = 0;
+      const chain = playingId === id;
+      if (chain) playingId = null;
+      sync();
+      if (chain) playNextVoice(id); // 🔊 le vocal suivant démarre tout seul
+    });
     a.addEventListener('error', () => toast('Impossible de lire ce message vocal sur cet appareil'));
     voices.set(id, a);
   }
@@ -3960,15 +4092,32 @@ function updateVoiceUi(id, v) {
   el.querySelector('.voice-bar span').style.width = `${v.d ? Math.min(100, (a.currentTime / v.d) * 100) : 0}%`;
   el.querySelector('.voice-time').textContent = a.currentTime > 0 ? fmtDuration(a.currentTime) : fmtDuration(v.d);
 }
+function playVoice(id, v) {
+  const a = voiceAudio(id, v);
+  if (playingId && playingId !== id) voices.get(playingId)?.pause();
+  rec?.preview?.pause(); // la réécoute en cours s'arrête
+  playingId = id;
+  a.defaultPlaybackRate = a.playbackRate = voiceSpeed;
+  a.play().catch(() => toast('Impossible de lire ce message vocal sur cet appareil'));
+}
+// 🔊 Lecture enchaînée : quand un vocal se termine, le message juste après dans la discussion,
+// si c'est aussi un vocal, démarre tout seul (comme pour plusieurs vocaux envoyés à la suite).
+function playNextVoice(id) {
+  const i = state.messages.findIndex((m) => m.id === id);
+  if (i < 0) return;
+  const now = Date.now();
+  const next = state.messages.slice(i + 1).find((m) => !m.system && !(m.expiresAt && m.expiresAt <= now));
+  if (!next || next.deleted || isBlocked(next.from)) return;
+  const p = plain(next);
+  if (!p.voice) return;
+  playVoice(next.id, p.voice);
+  document.querySelector(`#messages .voice[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 function voicePlayer(id, v) {
   const toggle = () => {
     const a = voiceAudio(id, v);
     if (!a.paused) return a.pause();
-    if (playingId && playingId !== id) voices.get(playingId)?.pause();
-    rec?.preview?.pause(); // la réécoute en cours s'arrête
-    playingId = id;
-    a.defaultPlaybackRate = a.playbackRate = voiceSpeed;
-    a.play().catch(() => toast('Impossible de lire ce message vocal sur cet appareil'));
+    playVoice(id, v);
   };
   const seek = (e) => {
     const a = voiceAudio(id, v);
