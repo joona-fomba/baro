@@ -575,7 +575,8 @@ function withEdit(m, p) {
 // { kind: 'location', loc: { lat, lon, acc } } pour une position.
 // reply : { id, f, t } si c'est une réponse à un message ; forwarded : message transféré
 // statusReply : aperçu du statut auquel on répond (voir cleanStatusReply)
-async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, forwarded = false, statusReply = null) {
+// cid : identifiant choisi par l'appareil (📶 un message renvoyé après une coupure n'arrive qu'une fois)
+async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, forwarded = false, statusReply = null, cid = null) {
   await E2E.ready;
   if (!E2E.device) {
     throw new Error(E2E.available
@@ -601,7 +602,7 @@ async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, 
   // Une vidéo peut mettre du temps à partir sur une connexion lente
   // Mentions @ (groupes) : qui prévenir ; le serveur ne voit pas le texte
   const mentions = isGroup(c) && !forwarded && typeof findMentions === 'function' ? [...new Set(findMentions(c, text).map((x) => x.user.id))] : [];
-  const r = await emit('message:send', { ...sendTarget(c), enc, encImage, ...(media ? { kind: media.kind } : {}), ...(media?.live ? { live: media.live } : {}), ...(mentions.length ? { mentions } : {}) },
+  const r = await emit('message:send', { ...sendTarget(c), enc, encImage, ...(media ? { kind: media.kind } : {}), ...(media?.live ? { live: media.live } : {}), ...(mentions.length ? { mentions } : {}), ...(cid ? { cid } : {}) },
     media?.kind === 'video' || media?.kind === 'file' ? 10 * 60 * 1000 : 15000);
   // Inutile de déchiffrer son propre message (blob: plutôt que data: pour pouvoir ouvrir la photo dans un onglet)
   const url = media?.blob ? URL.createObjectURL(media.blob) : null;
@@ -776,6 +777,7 @@ function logoutLocal() {
   closeModal();
   closeChat();
   clearDrafts(); // les brouillons restent privés : effacés à la déconnexion
+  clearOutbox(); // comme les messages pas encore partis
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
   Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, starred: {} });
@@ -799,8 +801,9 @@ function connect() {
       if (pendingUrl) {
         openFromUrl(pendingUrl); // arrivée depuis le clic sur une notification
         pendingUrl = null;
-      } else if (state.active) openChat(state.active.key);
+      } else if (state.active) await openChat(state.active.key);
       handlePendingInvite();
+      flushOutbox(); // 📶 les messages écrits sans réseau partent maintenant
     } catch (e) {
       showApp(); // ne jamais rester bloqué sur la roue
       toast(e.message);
@@ -1366,6 +1369,8 @@ function openLastSeenSettings() {
 $('#lastSeenBtn').onclick = openLastSeenSettings;
 
 async function logout() {
+  const waiting = state.me ? loadOutbox().length : 0;
+  if (waiting && !confirm(`${waiting} message${waiting > 1 ? 's' : ''} pas encore parti${waiting > 1 ? 's' : ''} (🕓) ${waiting > 1 ? 'seront perdus' : 'sera perdu'}. Te déconnecter quand même ?`)) return;
   // Position en direct : arrêtée pour tout le monde avant de partir
   await Promise.all([...liveShares.keys()].map((id) => emit('location:stop', { id }).catch(() => {})));
   await dropPushSubscription(); // plus de notifications de ce compte sur ce navigateur
@@ -1763,6 +1768,111 @@ function clearDrafts() {
 // Le champ de saisie de la discussion ouverte devient son brouillon
 const saveActiveDraft = () => state.active && setDraft(state.active.key, $('#msgInput').value);
 
+// ---------- 📶 Messages en attente (hors connexion) ----------
+// Écrit sans réseau : le message attend sur l'appareil (🕓) et part tout seul, dans l'ordre, au retour
+// de la connexion. Il n'est chiffré qu'au moment de partir (avec les clés à jour des destinataires).
+// Chaque message a un identifiant (cid) : renvoyé après une réponse perdue, le serveur ne le distribue qu'une fois.
+let outbox = null; // [{ cid, key, text, reply, at, failed? }]
+let outboxOwner = null;
+const outboxStore = (id) => 'baroOutbox:' + id;
+const newCid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+function loadOutbox() {
+  if (outbox && outboxOwner === state.me?.id) return outbox;
+  outboxOwner = state.me?.id;
+  outbox = [];
+  try {
+    const list = JSON.parse(localStorage.getItem(outboxStore(outboxOwner)) || '[]');
+    if (Array.isArray(list)) {
+      outbox = list.filter((o) => o && typeof o.cid === 'string' && typeof o.key === 'string' && typeof o.text === 'string' && o.text.trim())
+        .map((o) => ({ cid: o.cid, key: o.key, text: o.text.slice(0, 2000), reply: o.reply && typeof o.reply === 'object' ? o.reply : null, at: Number(o.at) || Date.now(), ...(typeof o.failed === 'string' ? { failed: o.failed } : {}) }));
+    }
+  } catch { /* stockage illisible */ }
+  return outbox;
+}
+function saveOutbox() {
+  try {
+    if (outbox?.length) localStorage.setItem(outboxStore(outboxOwner), JSON.stringify(outbox));
+    else localStorage.removeItem(outboxStore(outboxOwner));
+  } catch { /* stockage plein : les messages restent au moins en mémoire */ }
+}
+const outboxFor = (key) => (state.me ? loadOutbox().filter((o) => o.key === key) : []);
+function clearOutbox() {
+  if (state.me) try { localStorage.removeItem(outboxStore(state.me.id)); } catch { /* stockage indisponible */ }
+  outbox = null;
+  outboxOwner = null;
+}
+function outboxChanged(key) {
+  saveOutbox();
+  if (state.active?.key === key) renderMessages(false);
+  renderChats();
+}
+function queueMessage(c, text, reply, cid = newCid()) {
+  loadOutbox().push({ cid, key: c.key, text, reply: reply || null, at: Date.now() });
+  outboxChanged(c.key);
+  if (state.active?.key === c.key) $('#messages').scrollTop = $('#messages').scrollHeight;
+}
+// Coupure de réseau (on réessaiera) ou vrai refus (pas amis, chiffrement impossible…) ?
+const isNetworkError = (e) => !socket?.connected || /Connexion au serveur perdue|Le serveur ne répond pas/.test(e?.message || '');
+let flushing = false;
+let flushRetry = null;
+async function flushOutbox() {
+  clearTimeout(flushRetry);
+  if (flushing || !state.me || !socket?.connected) return;
+  flushing = true;
+  try {
+    for (;;) {
+      const o = loadOutbox().find((x) => !x.failed);
+      if (!o || !socket?.connected) break;
+      const c = convByKey(o.key);
+      if (!c) {
+        o.failed = "Cette discussion n'existe plus";
+        outboxChanged(o.key);
+        continue;
+      }
+      try {
+        const sent = await sendEncrypted(c, o.text, null, null, o.reply, false, null, o.cid);
+        outbox = loadOutbox().filter((x) => x.cid !== o.cid);
+        saveOutbox();
+        onMessage(sent); // remplace la bulle 🕓 par le vrai message (✓)
+        if (state.active?.key === o.key) renderMessages(false);
+      } catch (e) {
+        if (isNetworkError(e)) {
+          if (socket?.connected) flushRetry = setTimeout(flushOutbox, 5000); // serveur lent : on réessaie bientôt
+          break;
+        }
+        o.failed = e.message;
+        outboxChanged(o.key);
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+}
+// Bulle d'un message pas encore parti : 🕓 en attente, ❗ refusé (toucher pour réessayer ou supprimer)
+function pendingBubble(c, o) {
+  return h('div', {
+    class: 'bubble mine outgoing' + (o.failed ? ' failed' : ''), 'data-cid': o.cid,
+    title: o.failed ? 'Pas envoyé : ' + o.failed : 'En attente de connexion : partira tout seul',
+    onclick: () => openPendingActions(o),
+  },
+  o.reply ? quoteBlock(c, o.reply) : null,
+  richText(c, o.text),
+  h('div', { class: 'meta' }, hhmm(o.at), h('span', { class: 'tick' }, o.failed ? ' ❗' : ' 🕓')));
+}
+function openPendingActions(o) {
+  modalRender = null;
+  const drop = () => {
+    outbox = loadOutbox().filter((x) => x.cid !== o.cid);
+    closeModal();
+    outboxChanged(o.key);
+  };
+  showModal(o.failed ? 'Message pas envoyé' : 'Message en attente', [
+    h('p', { class: 'note' }, o.failed ? `❗ ${o.failed}` : '🕓 Pas de connexion pour le moment : ce message partira tout seul dès que le réseau revient.'),
+    o.failed ? h('button', { type: 'button', class: 'sheet-action', onclick: () => { delete o.failed; closeModal(); outboxChanged(o.key); flushOutbox(); } }, '🔁 Réessayer') : null,
+    h('button', { type: 'button', class: 'sheet-action danger', onclick: drop }, o.failed ? '🗑️ Supprimer' : "🗑️ Annuler l'envoi"),
+  ]);
+}
+
 // ---------- Onglet Discussions ----------
 function previewOf(c) {
   const m = c.last;
@@ -1786,6 +1896,7 @@ const plainLabel = (p) => (statusReaction(p) ? `a réagi ${p.text} à ton statut
 function chatRow(c) {
   const typing = typingText(c);
   const draft = state.active?.key !== c.key && getDraft(c.key); // pas pour la discussion ouverte : on le voit déjà
+  const waiting = outboxFor(c.key).at(-1); // 📶 dernier message pas encore parti
   const time = c.last?.at || c.createdAt;
   return h('button', {
     type: 'button', class: 'row' + (state.active?.key === c.key ? ' active' : ''), onclick: () => openChat(c.key),
@@ -1797,7 +1908,8 @@ function chatRow(c) {
       h('div', { class: 'bottom' },
         h('span', { class: 'preview' + (typing || c.call?.length ? ' typing' : '') },
           typing || (c.call?.length ? `📹 Appel en cours (${c.call.length})`
-            : draft ? [h('span', { class: 'draft-label' }, '✏️ Brouillon : '), draft.replace(/\s+/g, ' ').trim()] : previewOf(c))),
+            : draft ? [h('span', { class: 'draft-label' }, '✏️ Brouillon : '), draft.replace(/\s+/g, ' ').trim()]
+            : waiting ? `${waiting.failed ? '❗' : '🕓'} Toi : ${waiting.text.replace(/\s+/g, ' ').trim()}` : previewOf(c))),
         h('span', { class: 'row-icons' },
           c.mentioned && c.unread ? h('span', { class: 'badge mention-badge', title: 'On t\'a mentionné' }, '@') : null,
           isMutedConv(c) ? h('span', { class: 'mute-icon', title: 'En sourdine' }, '🔕') : null,
@@ -2010,7 +2122,9 @@ function renderMessages(scroll = true) {
     }
     prev = m;
   }
-  if (!state.messages.length) nodes.push(h('p', { class: 'placeholder' }, 'Aucun message pour le moment.'));
+  const waiting = outboxFor(c.key); // 📶 pas encore partis : toujours en bas
+  waiting.forEach((o) => nodes.push(pendingBubble(c, o)));
+  if (!state.messages.length && !waiting.length) nodes.push(h('p', { class: 'placeholder' }, 'Aucun message pour le moment.'));
   scheduleExpiry();
   box.replaceChildren(...nodes);
   if (scroll || nearBottom) {
@@ -3268,11 +3382,27 @@ $('#composer').onsubmit = async (e) => {
   updateSendBtn();
   stopTyping();
   const reply = replyFor(c);
+  const cid = newCid();
+  // 📶 Pas de réseau (ou des messages attendent déjà dans cette discussion : on garde l'ordre) → en attente
+  if (!socket?.connected || outboxFor(c.key).some((o) => !o.failed)) {
+    queueMessage(c, text, reply, cid);
+    clearReply(reply);
+    if (!socket?.connected) toast('🕓 Pas de connexion : ton message partira tout seul dès que le réseau revient');
+    return flushOutbox();
+  }
   try {
-    const sent = await sendEncrypted(c, text, null, null, reply);
+    const sent = await sendEncrypted(c, text, null, null, reply, false, null, cid);
     clearReply(reply);
     onMessage(sent);
   } catch (err) {
+    if (isNetworkError(err)) { // coupure pendant l'envoi : il repartira tout seul (et n'arrivera qu'une fois)
+      queueMessage(c, text, reply, cid);
+      clearReply(reply);
+      toast('🕓 Connexion perdue : ton message partira tout seul dès que le réseau revient');
+      clearTimeout(flushRetry);
+      flushRetry = setTimeout(flushOutbox, 5000);
+      return;
+    }
     // Pas envoyé : le texte revient (dans le champ, ou en brouillon si on a changé de discussion)
     if (state.active?.key === c.key) {
       if (!input.value.trim()) { input.value = text; saveActiveDraft(); }

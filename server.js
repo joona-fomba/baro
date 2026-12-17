@@ -464,6 +464,14 @@ function purgeEphemeral() {
 setInterval(purgeEphemeral, Number(process.env.EPHEMERAL_SWEEP_MS) || 60 * 1000);
 
 // Crée et distribue un message (envoyé tout de suite, ou message programmé arrivé à son heure)
+// 📶 Identifiants « client » des derniers messages reçus (personne|cid -> id du message), en mémoire :
+// un message renvoyé après une coupure n'est pas distribué deux fois
+const sentCids = new Map();
+function rememberCid(key, id) {
+  sentCids.set(key, id);
+  if (sentCids.size > 20000) sentCids.delete(sentCids.keys().next().value); // les plus anciens partent
+}
+
 function deliverMessage(from, { g, to, text = '', image = null, kind, envelope, mentioned = [], live }) {
   const ttl = (g ? g.ephemeral : findFriendship(from, to)?.ephemeral) || 0; // messages éphémères
   const now = Date.now();
@@ -1139,9 +1147,15 @@ io.on('connection', (socket) => {
   // Message chiffré : { enc, encImage } (le texte et la photo sont illisibles pour le serveur).
   // Message en clair (anciennes versions de l'application) : { text, image }.
   // Message vocal ou vidéo : { enc, encImage, kind: 'voice' | 'video' } — toujours chiffré, le fichier voyage dans encImage.
-  on('message:send', ({ to, groupId, text, image, enc, encImage, kind, mentions, live }) => {
+  on('message:send', ({ to, groupId, text, image, enc, encImage, kind, mentions, live, cid }) => {
     const g = groupId ? requireGroup(groupId) : null;
     if (!g) requireFriend(to);
+    // 📶 Message renvoyé après une coupure (réponse perdue) : déjà reçu, on ne le distribue pas deux fois
+    const cidKey = typeof cid === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(cid) ? uid + '|' + cid : null;
+    if (cidKey && sentCids.has(cidKey)) {
+      const already = db.messages.find((x) => x.id === sentCids.get(cidKey));
+      if (already) return { message: already, duplicate: true };
+    }
     const voice = kind === 'voice';
     const video = kind === 'video';
     const location = kind === 'location'; // position : chiffrée dans le message, sans pièce jointe
@@ -1170,6 +1184,7 @@ io.on('connection', (socket) => {
       image: envelope ? (encImage ? saveEncrypted(encImage, video ? MAX_VIDEO : file ? MAX_FILE : MAX_IMAGE) : null) : image ? saveImage(image) : null,
       kind: voice || video || location || file || poll ? kind : undefined,
     });
+    if (cidKey) rememberCid(cidKey, message.id);
     return { message };
   });
 
