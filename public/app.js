@@ -1772,9 +1772,34 @@ const saveActiveDraft = () => state.active && setDraft(state.active.key, $('#msg
 // Écrit sans réseau : le message attend sur l'appareil (🕓) et part tout seul, dans l'ordre, au retour
 // de la connexion. Il n'est chiffré qu'au moment de partir (avec les clés à jour des destinataires).
 // Chaque message a un identifiant (cid) : renvoyé après une réponse perdue, le serveur ne le distribue qu'une fois.
-let outbox = null; // [{ cid, key, text, reply, at, failed? }]
+// Photos et vocaux : le fichier attend dans IndexedDB (trop gros pour localStorage), la liste dans localStorage.
+let outbox = null; // [{ cid, key, text, reply, at, kind?: 'photo'|'voice', d?, failed? }]
 let outboxOwner = null;
 const outboxStore = (id) => 'baroOutbox:' + id;
+const outboxMedia = new Map(); // cid -> { image } (data URL) ou { blob, url } (vocal), déjà en mémoire
+const mediaSlot = (cid) => `outbox:${outboxOwner}:${cid}`;
+async function saveOutboxMedia(cid, media) {
+  outboxMedia.set(cid, media);
+  try {
+    await idbSet(mediaSlot(cid), media.image ? { image: media.image } : { type: media.blob.type, bytes: await media.blob.arrayBuffer() });
+  } catch { /* stockage indisponible : le fichier reste en mémoire tant que l'appli est ouverte */ }
+}
+async function getOutboxMedia(cid) {
+  if (outboxMedia.has(cid)) return outboxMedia.get(cid);
+  let v = null;
+  try { v = await idbGet(mediaSlot(cid)); } catch { /* stockage indisponible */ }
+  if (!v) return null;
+  const media = typeof v.image === 'string' ? { image: v.image } : v.bytes ? (() => { const blob = new Blob([v.bytes], { type: v.type || 'audio/webm' }); return { blob, url: URL.createObjectURL(blob) }; })() : null;
+  if (media) outboxMedia.set(cid, media);
+  return media;
+}
+function dropOutboxMedia(cid) {
+  const m = outboxMedia.get(cid);
+  if (m?.url) URL.revokeObjectURL(m.url);
+  outboxMedia.delete(cid);
+  idbDel(mediaSlot(cid)).catch(() => {});
+}
+const outboxLabel = (o) => (o.kind === 'photo' ? '📷 Photo' : o.kind === 'voice' ? `🎤 Message vocal (${fmtDuration(o.d)})` : '');
 const newCid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 function loadOutbox() {
   if (outbox && outboxOwner === state.me?.id) return outbox;
@@ -1783,8 +1808,13 @@ function loadOutbox() {
   try {
     const list = JSON.parse(localStorage.getItem(outboxStore(outboxOwner)) || '[]');
     if (Array.isArray(list)) {
-      outbox = list.filter((o) => o && typeof o.cid === 'string' && typeof o.key === 'string' && typeof o.text === 'string' && o.text.trim())
-        .map((o) => ({ cid: o.cid, key: o.key, text: o.text.slice(0, 2000), reply: o.reply && typeof o.reply === 'object' ? o.reply : null, at: Number(o.at) || Date.now(), ...(typeof o.failed === 'string' ? { failed: o.failed } : {}) }));
+      const kindOk = (k) => k === 'photo' || k === 'voice';
+      outbox = list.filter((o) => o && typeof o.cid === 'string' && typeof o.key === 'string' && typeof o.text === 'string' && (o.text.trim() || kindOk(o.kind)))
+        .map((o) => ({
+          cid: o.cid, key: o.key, text: o.text.slice(0, 2000), reply: o.reply && typeof o.reply === 'object' ? o.reply : null, at: Number(o.at) || Date.now(),
+          ...(kindOk(o.kind) ? { kind: o.kind } : {}), ...(o.kind === 'voice' ? { d: Number(o.d) || 0 } : {}),
+          ...(typeof o.failed === 'string' ? { failed: o.failed } : {}),
+        }));
     }
   } catch { /* stockage illisible */ }
   return outbox;
@@ -1797,7 +1827,10 @@ function saveOutbox() {
 }
 const outboxFor = (key) => (state.me ? loadOutbox().filter((o) => o.key === key) : []);
 function clearOutbox() {
-  if (state.me) try { localStorage.removeItem(outboxStore(state.me.id)); } catch { /* stockage indisponible */ }
+  if (state.me) {
+    loadOutbox().forEach((o) => o.kind && dropOutboxMedia(o.cid));
+    try { localStorage.removeItem(outboxStore(state.me.id)); } catch { /* stockage indisponible */ }
+  }
   outbox = null;
   outboxOwner = null;
 }
@@ -1806,10 +1839,43 @@ function outboxChanged(key) {
   if (state.active?.key === key) renderMessages(false);
   renderChats();
 }
-function queueMessage(c, text, reply, cid = newCid()) {
-  loadOutbox().push({ cid, key: c.key, text, reply: reply || null, at: Date.now() });
+// content : { text, image? (data URL), voice? ({ blob, d }) }
+async function queueMessage(c, { text = '', image = null, voice = null }, reply, cid = newCid()) {
+  const o = { cid, key: c.key, text, reply: reply || null, at: Date.now(), ...(image ? { kind: 'photo' } : voice ? { kind: 'voice', d: voice.d } : {}) };
+  loadOutbox();
+  const saving = image ? saveOutboxMedia(cid, { image }) : voice ? saveOutboxMedia(cid, { blob: voice.blob, url: URL.createObjectURL(voice.blob) }) : null;
+  outbox.push(o);
   outboxChanged(c.key);
   if (state.active?.key === c.key) $('#messages').scrollTop = $('#messages').scrollHeight;
+  await saving; // le fichier est gardé même si l'appli est fermée
+}
+// Envoie tout de suite ; sans réseau (ou si des messages attendent déjà dans cette discussion, pour garder l'ordre),
+// ou si la connexion coupe pendant l'envoi : mis en attente 🕓, il partira tout seul. Les autres erreurs sont renvoyées.
+async function sendOrQueue(c, content, reply, what = 'ton message partira tout seul') {
+  const cid = newCid();
+  const queue = async (why) => {
+    await queueMessage(c, content, reply, cid);
+    clearReply(reply);
+    if (why) toast(`🕓 ${why} : ${what} dès que le réseau revient`);
+    else $('#toast').classList.add('hidden');
+  };
+  if (!socket?.connected || outboxFor(c.key).some((o) => !o.failed)) {
+    await queue(socket?.connected ? null : 'Pas de connexion'); // connecté : il part juste après les précédents
+    flushOutbox();
+    return;
+  }
+  try {
+    const media = content.voice ? { kind: 'voice', blob: content.voice.blob, d: content.voice.d } : null;
+    const sent = await sendEncrypted(c, content.text || '', content.image || null, media, reply, false, null, cid);
+    clearReply(reply);
+    onMessage(sent);
+    return sent;
+  } catch (err) {
+    if (!isNetworkError(err)) throw err;
+    await queue('Connexion perdue'); // il repartira avec le même identifiant : reçu une seule fois
+    clearTimeout(flushRetry);
+    flushRetry = setTimeout(flushOutbox, 5000);
+  }
 }
 // Coupure de réseau (on réessaiera) ou vrai refus (pas amis, chiffrement impossible…) ?
 const isNetworkError = (e) => !socket?.connected || /Connexion au serveur perdue|Le serveur ne répond pas/.test(e?.message || '');
@@ -1829,10 +1895,17 @@ async function flushOutbox() {
         outboxChanged(o.key);
         continue;
       }
+      const media = o.kind ? await getOutboxMedia(o.cid) : null;
+      if (o.kind && !media) {
+        o.failed = o.kind === 'photo' ? 'Photo introuvable sur cet appareil' : 'Message vocal introuvable sur cet appareil';
+        outboxChanged(o.key);
+        continue;
+      }
       try {
-        const sent = await sendEncrypted(c, o.text, null, null, o.reply, false, null, o.cid);
+        const sent = await sendEncrypted(c, o.text, media?.image || null, o.kind === 'voice' ? { kind: 'voice', blob: media.blob, d: o.d } : null, o.reply, false, null, o.cid);
         outbox = loadOutbox().filter((x) => x.cid !== o.cid);
         saveOutbox();
+        if (o.kind) dropOutboxMedia(o.cid);
         onMessage(sent); // remplace la bulle 🕓 par le vrai message (✓)
         if (state.active?.key === o.key) renderMessages(false);
       } catch (e) {
@@ -1850,18 +1923,27 @@ async function flushOutbox() {
 }
 // Bulle d'un message pas encore parti : 🕓 en attente, ❗ refusé (toucher pour réessayer ou supprimer)
 function pendingBubble(c, o) {
+  const media = o.kind ? outboxMedia.get(o.cid) : null;
+  if (o.kind && !media) { // après réouverture de l'appli : le fichier est relu sur l'appareil
+    getOutboxMedia(o.cid).then((m) => { if (m && state.active?.key === o.key) renderMessages(false); });
+  }
   return h('div', {
     class: 'bubble mine outgoing' + (o.failed ? ' failed' : ''), 'data-cid': o.cid,
     title: o.failed ? 'Pas envoyé : ' + o.failed : 'En attente de connexion : partira tout seul',
     onclick: () => openPendingActions(o),
   },
   o.reply ? quoteBlock(c, o.reply) : null,
-  richText(c, o.text),
+  o.kind === 'photo' ? (media ? h('img', { src: media.image, alt: 'Photo' }) : h('div', { class: 'expired' }, '📷 Photo')) : null,
+  o.kind === 'voice'
+    ? (media ? h('div', { onclick: (e) => e.stopPropagation() }, voicePlayer(o.cid, { url: media.url, d: o.d })) : h('div', { class: 'expired' }, outboxLabel(o)))
+    : null,
+  o.text ? richText(c, o.text) : null,
   h('div', { class: 'meta' }, hhmm(o.at), h('span', { class: 'tick' }, o.failed ? ' ❗' : ' 🕓')));
 }
 function openPendingActions(o) {
   modalRender = null;
   const drop = () => {
+    if (o.kind) dropOutboxMedia(o.cid);
     outbox = loadOutbox().filter((x) => x.cid !== o.cid);
     closeModal();
     outboxChanged(o.key);
@@ -1909,7 +1991,7 @@ function chatRow(c) {
         h('span', { class: 'preview' + (typing || c.call?.length ? ' typing' : '') },
           typing || (c.call?.length ? `📹 Appel en cours (${c.call.length})`
             : draft ? [h('span', { class: 'draft-label' }, '✏️ Brouillon : '), draft.replace(/\s+/g, ' ').trim()]
-            : waiting ? `${waiting.failed ? '❗' : '🕓'} Toi : ${waiting.text.replace(/\s+/g, ' ').trim()}` : previewOf(c))),
+            : waiting ? `${waiting.failed ? '❗' : '🕓'} Toi : ${waiting.text.replace(/\s+/g, ' ').trim() || outboxLabel(waiting)}` : previewOf(c))),
         h('span', { class: 'row-icons' },
           c.mentioned && c.unread ? h('span', { class: 'badge mention-badge', title: 'On t\'a mentionné' }, '@') : null,
           isMutedConv(c) ? h('span', { class: 'mute-icon', title: 'En sourdine' }, '🔕') : null,
@@ -3382,27 +3464,9 @@ $('#composer').onsubmit = async (e) => {
   updateSendBtn();
   stopTyping();
   const reply = replyFor(c);
-  const cid = newCid();
-  // 📶 Pas de réseau (ou des messages attendent déjà dans cette discussion : on garde l'ordre) → en attente
-  if (!socket?.connected || outboxFor(c.key).some((o) => !o.failed)) {
-    queueMessage(c, text, reply, cid);
-    clearReply(reply);
-    if (!socket?.connected) toast('🕓 Pas de connexion : ton message partira tout seul dès que le réseau revient');
-    return flushOutbox();
-  }
   try {
-    const sent = await sendEncrypted(c, text, null, null, reply, false, null, cid);
-    clearReply(reply);
-    onMessage(sent);
+    await sendOrQueue(c, { text }, reply); // 📶 sans réseau : en attente 🕓
   } catch (err) {
-    if (isNetworkError(err)) { // coupure pendant l'envoi : il repartira tout seul (et n'arrivera qu'une fois)
-      queueMessage(c, text, reply, cid);
-      clearReply(reply);
-      toast('🕓 Connexion perdue : ton message partira tout seul dès que le réseau revient');
-      clearTimeout(flushRetry);
-      flushRetry = setTimeout(flushOutbox, 5000);
-      return;
-    }
     // Pas envoyé : le texte revient (dans le champ, ou en brouillon si on a changé de discussion)
     if (state.active?.key === c.key) {
       if (!input.value.trim()) { input.value = text; saveActiveDraft(); }
@@ -3797,13 +3861,11 @@ async function finishRecording() {
   const v = await stopRecording();
   if (!v) return;
   if (v.d < 1 || !v.blob.size) return toast('Message trop court : touche 🎤, parle, puis touche ➤');
-  toast('Chiffrement et envoi du message vocal…');
+  if (socket?.connected) toast('Chiffrement et envoi du message vocal…');
   try {
     const reply = replyFor(v.c);
-    const sent = await sendEncrypted(v.c, '', null, v, reply);
-    clearReply(reply);
-    onMessage(sent);
-    $('#toast').classList.add('hidden');
+    // 📶 sans réseau : en attente 🕓, il partira tout seul
+    if (await sendOrQueue(v.c, { voice: { blob: v.blob, d: v.d } }, reply, 'ton message vocal partira tout seul')) $('#toast').classList.add('hidden');
   } catch (err) {
     toast(err.message);
   }
@@ -4109,13 +4171,11 @@ function pickMedia() {
     } catch {
       return toast('Impossible de lire cette photo ou cette vidéo');
     }
-    toast('Chiffrement et envoi de la photo…');
+    if (socket?.connected) toast('Chiffrement et envoi de la photo…');
     try {
       const reply = replyFor(c);
-      const sent = await sendEncrypted(c, '', image, null, reply);
-      clearReply(reply);
-      onMessage(sent);
-      $('#toast').classList.add('hidden');
+      // 📶 sans réseau : en attente 🕓, elle partira toute seule
+      if (await sendOrQueue(c, { image }, reply, 'ta photo partira toute seule')) $('#toast').classList.add('hidden');
     } catch (err) {
       toast(err.message);
     }
@@ -5316,8 +5376,9 @@ $('#composeColor').onclick = () => {
   composer.color = (composer.color + 1) % STATUS_COLORS.length;
   if (!composer.image && !composer.video) $('#statusComposer').style.background = STATUS_COLORS[composer.color]; // texte ou vocal
 };
-// Choisir une photo OU une vidéo
-function pickMedia() {
+// Choisir une photo OU une vidéo pour un statut
+// (nom différent du pickMedia des discussions : deux fonctions du même nom, la dernière remplaçait l'autre)
+function pickStatusMedia() {
   return new Promise((resolve) => {
     const input = $('#mediaInput');
     input.value = '';
@@ -5327,7 +5388,7 @@ function pickMedia() {
 }
 $('#composePhoto').onclick = async () => {
   if (composer.busy || composer.rec) return;
-  const file = await pickMedia();
+  const file = await pickStatusMedia();
   if (!file) return;
   if (file.type.startsWith('video/')) return composeWithVideo(file);
   let img;
