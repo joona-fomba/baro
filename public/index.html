@@ -122,8 +122,11 @@
         <div class="rec-bar">
           <button type="button" id="recCancel" class="icon-btn" title="Annuler l'enregistrement">🗑️</button>
           <span class="rec-dot"></span>
+          <button type="button" id="recPlay" class="rec-play" title="Réécouter avant d'envoyer" aria-label="Réécouter avant d'envoyer">▶</button>
+          <div id="recProgress" class="voice-bar rec-progress"><span></span></div>
           <span id="recTime">0:00</span>
-          <span class="muted">Enregistrement…</span>
+          <span class="muted rec-label">Enregistrement…</span>
+          <button type="button" id="recPause" class="icon-btn rec-pause" title="Mettre en pause" aria-label="Mettre en pause">⏸</button>
         </div>
         <button type="submit" id="sendBtn" class="send mic" title="Enregistrer un message vocal">🎤</button>
       </form>

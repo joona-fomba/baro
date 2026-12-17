@@ -169,6 +169,15 @@ button.row:hover, .row.clickable:hover { background: var(--bg); }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); flex: none; animation: rec-blink 1s infinite; }
 #recTime { font-variant-numeric: tabular-nums; font-weight: 600; }
 @keyframes rec-blink { 50% { opacity: .25; } }
+/* 🎧 Pause et réécoute avant d'envoyer */
+.rec-play { display: none; width: 34px; height: 34px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 13px; flex: none; place-items: center; }
+.rec-progress { display: none; min-width: 40px; }
+.rec-pause { flex: none; margin-left: auto; }
+.rec-pause[hidden] { display: none; }
+.composer.rec-paused .rec-dot, .composer.rec-paused .rec-label { display: none; }
+.composer.rec-paused .rec-play { display: grid; }
+.composer.rec-paused .rec-progress { display: block; }
+.composer.rec-paused .rec-pause { color: var(--danger); }
 .voice { display: flex; align-items: center; gap: 10px; width: min(260px, 60vw); padding: 2px 0; white-space: normal; }
 .voice-play { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 14px; flex: none; display: grid; place-items: center; }
 .voice-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--track); cursor: pointer; position: relative; }

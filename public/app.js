@@ -3471,26 +3471,114 @@ async function startRecording() {
     .find((t) => MediaRecorder.isTypeSupported(t));
   const recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
   const chunks = []; // le dernier morceau arrive après stop() : on garde une référence locale
-  rec = { recorder, stream, chunks, start: Date.now(), c, cancelled: false };
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  // acc : durée déjà enregistrée avant la pause ; seg : début du morceau en cours (null en pause)
+  const r = { recorder, stream, chunks, acc: 0, seg: Date.now(), c, cancelled: false, paused: false };
+  rec = r;
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); r.onData?.(); };
   recorder.start(1000);
   stopVoice();
   stopTyping();
   // « en train d'enregistrer un vocal… » chez les autres, rappelé toutes les 3 s (sinon ça s'efface après 5 s)
-  const target = keyFromTarget(c.key);
-  const ping = () => socket?.emit('typing', { ...target, typing: true, kind: 'voice' });
-  ping();
-  rec.ping = setInterval(ping, 3000);
-  rec.target = target;
+  rec.target = keyFromTarget(c.key);
+  startRecPing();
   $('#composer').classList.add('recording');
+  $('#composer').classList.remove('rec-paused');
+  $('#recPause').hidden = typeof recorder.pause !== 'function'; // très vieux navigateurs : pas de pause
+  setRecPauseBtn(false);
   $('#recTime').textContent = '0:00';
   rec.timer = setInterval(() => {
-    const s = (Date.now() - rec.start) / 1000;
+    if (!rec || rec.paused) return;
+    const s = recElapsed(rec);
     $('#recTime').textContent = fmtDuration(s);
     if (s >= VOICE_MAX) finishRecording();
   }, 250);
   updateSendBtn();
 }
+const recElapsed = (r) => Math.min((r.acc + (r.seg ? Date.now() - r.seg : 0)) / 1000, VOICE_MAX);
+function startRecPing() {
+  const target = rec.target;
+  const ping = () => socket?.emit('typing', { ...target, typing: true, kind: 'voice' });
+  ping();
+  rec.ping = setInterval(ping, 3000);
+}
+function setRecPauseBtn(paused) {
+  const b = $('#recPause');
+  b.textContent = paused ? '🎤' : '⏸';
+  b.title = paused ? "Reprendre l'enregistrement" : 'Mettre en pause';
+  b.setAttribute('aria-label', b.title);
+}
+
+// 🎧 Pause : le micro s'arrête, on peut réécouter ce qui est déjà enregistré, puis reprendre ou envoyer
+async function pauseRecording() {
+  const r = rec;
+  if (!r || r.paused || r.recorder.state !== 'recording') return;
+  r.recorder.pause();
+  r.paused = true;
+  r.acc += Date.now() - r.seg;
+  r.seg = null;
+  clearInterval(r.ping);
+  socket?.emit('typing', { ...r.target, typing: false }); // plus « en train d'enregistrer » pendant la pause
+  $('#composer').classList.add('rec-paused');
+  setRecPauseBtn(true);
+  $('#recTime').textContent = fmtDuration(r.acc / 1000);
+  $('#recProgress span').style.width = '0%';
+  $('#recPlay').textContent = '▶';
+  // On récupère le son déjà enregistré (dernier morceau compris) pour pouvoir le réécouter
+  await new Promise((resolve) => {
+    const t = setTimeout(resolve, 1500);
+    r.onData = () => { clearTimeout(t); r.onData = null; resolve(); };
+    try { r.recorder.requestData(); } catch { clearTimeout(t); resolve(); }
+  });
+  if (rec !== r || !r.paused) return; // envoyé, annulé ou repris entre-temps
+  const url = URL.createObjectURL(new Blob(r.chunks, { type: (r.recorder.mimeType || 'audio/webm').split(';')[0] }));
+  const a = new Audio(url);
+  a.preservesPitch = true;
+  a.defaultPlaybackRate = a.playbackRate = voiceSpeed;
+  const d = r.acc / 1000;
+  const sync = () => {
+    if (rec !== r || r.preview !== a) return;
+    const playing = !a.paused && !a.ended;
+    $('#recPlay').textContent = playing ? '⏸' : '▶';
+    $('#recPlay').title = playing ? 'Pause' : "Réécouter avant d'envoyer";
+    $('#recProgress span').style.width = `${d ? Math.min(100, (a.currentTime / d) * 100) : 0}%`;
+    $('#recTime').textContent = fmtDuration(a.currentTime > 0 ? a.currentTime : d);
+  };
+  ['timeupdate', 'play', 'pause'].forEach((ev) => a.addEventListener(ev, sync));
+  a.addEventListener('ended', () => { a.currentTime = 0; sync(); });
+  a.addEventListener('error', () => toast('Impossible de réécouter sur cet appareil (tu peux quand même envoyer)'));
+  r.preview = a;
+  r.previewUrl = url;
+}
+function dropRecPreview(r) {
+  if (!r?.preview) return;
+  r.preview.pause();
+  r.preview = null;
+  URL.revokeObjectURL(r.previewUrl);
+}
+function resumeRecording() {
+  const r = rec;
+  if (!r || !r.paused) return;
+  if (r.acc / 1000 >= VOICE_MAX) return toast('Durée maximale atteinte : envoie ton message vocal');
+  dropRecPreview(r);
+  r.onData = null;
+  r.recorder.resume();
+  r.paused = false;
+  r.seg = Date.now();
+  startRecPing();
+  stopVoice();
+  $('#composer').classList.remove('rec-paused');
+  setRecPauseBtn(false);
+  $('#recTime').textContent = fmtDuration(recElapsed(r));
+}
+$('#recPause').onclick = () => (rec?.paused ? resumeRecording() : pauseRecording());
+$('#recPlay').onclick = () => {
+  const a = rec?.preview;
+  if (!a) return;
+  if (!a.paused) return a.pause();
+  stopVoice();
+  a.defaultPlaybackRate = a.playbackRate = voiceSpeed;
+  a.play().catch(() => toast('Impossible de réécouter sur cet appareil (tu peux quand même envoyer)'));
+};
 
 // Arrête le micro et rend { blob, d } (ou null si annulé)
 function stopRecording() {
@@ -3499,10 +3587,12 @@ function stopRecording() {
   rec = null;
   clearInterval(r.timer);
   clearInterval(r.ping);
+  dropRecPreview(r);
+  r.onData = null;
   socket?.emit('typing', { ...r.target, typing: false }); // fini (envoyé ou annulé)
-  $('#composer').classList.remove('recording');
+  $('#composer').classList.remove('recording', 'rec-paused');
   updateSendBtn();
-  const d = Math.min((Date.now() - r.start) / 1000, VOICE_MAX);
+  const d = recElapsed(r);
   return new Promise((resolve) => {
     r.recorder.onstop = () => {
       r.stream.getTracks().forEach((t) => t.stop());
@@ -3585,6 +3675,7 @@ function voicePlayer(id, v) {
     const a = voiceAudio(id, v);
     if (!a.paused) return a.pause();
     if (playingId && playingId !== id) voices.get(playingId)?.pause();
+    rec?.preview?.pause(); // la réécoute en cours s'arrête
     playingId = id;
     a.defaultPlaybackRate = a.playbackRate = voiceSpeed;
     a.play().catch(() => toast('Impossible de lire ce message vocal sur cet appareil'));
