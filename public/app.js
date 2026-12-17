@@ -308,6 +308,16 @@ function cleanReply(r) {
   return { id: r.id.slice(0, 64), f: String(r.f || '').slice(0, 64), t: String(r.t || '').slice(0, 200) };
 }
 
+// Réponse à un statut : aperçu du statut (il disparaît après 24 h, le message garde ce souvenir)
+// { id, k: 'text'|'photo'|'video'|'voice', t: texte, th: miniature JPEG, bg: couleur de fond }
+const STATUS_KINDS = ['text', 'photo', 'video', 'voice'];
+function cleanStatusReply(s) {
+  if (!s || typeof s !== 'object' || !STATUS_KINDS.includes(s.k)) return null;
+  const th = typeof s.th === 'string' && s.th.length <= 16000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s.th) ? s.th : null;
+  const bg = typeof s.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.bg) ? s.bg : null;
+  return { id: String(s.id || '').slice(0, 64), k: s.k, t: String(s.t || '').slice(0, 120), th, bg };
+}
+
 // Position partagée ({ lat, lon, acc } en degrés et mètres), vérifiée avant affichage
 function cleanLoc(l) {
   if (!l || typeof l !== 'object') return null;
@@ -357,8 +367,9 @@ async function decryptMessage(m, textOnly = false) {
     let voice = null;
     const reply = cleanReply(body.r);
     const forwarded = body.fw === 1; // message transféré
+    const statusReply = cleanStatusReply(body.sr); // réponse à un statut
     // Pièce jointe effacée du serveur après le délai de conservation
-    if (e.ii && !m.image) return { text: body.t, reply, forwarded, expired: body.a?.k === 'video' ? 'video' : body.a?.k === 'voice' ? 'voice' : body.a?.k === 'file' ? 'file' : 'photo' };
+    if (e.ii && !m.image) return { text: body.t, reply, forwarded, statusReply, expired: body.a?.k === 'video' ? 'video' : body.a?.k === 'voice' ? 'voice' : body.a?.k === 'file' ? 'file' : 'photo' };
     if (body.a?.k === 'file' && m.image && e.ii) {
       // Document : rien n'est téléchargé tant qu'on n'appuie pas dessus
       const file = { ...cleanFileMeta(body.a), url: null };
@@ -369,7 +380,7 @@ async function decryptMessage(m, textOnly = false) {
         file.url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
         return file.url;
       })().catch((err) => { file.loading = null; throw err; }));
-      return { text: body.t, file, reply, forwarded };
+      return { text: body.t, file, reply, forwarded, statusReply };
     }
     if (body.a?.k === 'video' && m.image && e.ii) {
       // Vidéo : on n'affiche d'abord que la miniature ; le fichier n'est téléchargé que si on appuie sur ▶
@@ -382,7 +393,7 @@ async function decryptMessage(m, textOnly = false) {
         video.url = URL.createObjectURL(new Blob([bytes], { type: String(a.m || 'video/mp4') }));
         return video.url;
       })().catch((err) => { video.loading = null; throw err; }));
-      return { text: body.t, image, voice, video, reply, forwarded };
+      return { text: body.t, image, voice, video, reply, forwarded, statusReply };
     }
     if (m.image && e.ii) {
       const data = await (await fetch(m.image)).arrayBuffer();
@@ -395,7 +406,7 @@ async function decryptMessage(m, textOnly = false) {
     }
     // rx : pour une réaction, le message visé (vérifié par l'appelant : une réaction ne peut pas être déplacée)
     return {
-      text: body.t, image, voice, reply, forwarded, loc: cleanLoc(body.loc), poll: cleanPoll(body.poll),
+      text: body.t, image, voice, reply, forwarded, statusReply, loc: cleanLoc(body.loc), poll: cleanPoll(body.poll),
       vote: Array.isArray(body.vote) ? body.vote : null, rx: typeof body.rx === 'string' ? body.rx : null, ex,
     };
   } catch {
@@ -509,7 +520,8 @@ function withEdit(m, p) {
 // media : { kind: 'voice', blob, d } pour un message vocal, { kind: 'video', blob, d, w, h, th } pour une vidéo,
 // { kind: 'location', loc: { lat, lon, acc } } pour une position.
 // reply : { id, f, t } si c'est une réponse à un message ; forwarded : message transféré
-async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, forwarded = false) {
+// statusReply : aperçu du statut auquel on répond (voir cleanStatusReply)
+async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, forwarded = false, statusReply = null) {
   await E2E.ready;
   if (!E2E.device) {
     throw new Error(E2E.available
@@ -527,7 +539,7 @@ async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, 
       ? { k: 'video', m: media.blob.type || 'video/webm', d, w: media.w, h: media.h, th: media.th }
       : { k: 'voice', m: media.blob.type || 'audio/webm', d };
   const fileBytes = media?.blob ? new Uint8Array(await media.blob.arrayBuffer()) : imageBytes;
-  const extra = { ...(forwarded ? { fw: 1 } : {}), ...(loc ? { loc } : {}), ...(poll ? { poll } : {}) };
+  const extra = { ...(forwarded ? { fw: 1 } : {}), ...(loc ? { loc } : {}), ...(poll ? { poll } : {}), ...(statusReply ? { sr: statusReply } : {}) };
   const { enc, encImage, without } = await encryptMessage(userIds, text, fileBytes, meta, reply, Object.keys(extra).length ? extra : null);
   if (!isGroup(c) && without.length) {
     throw new Error(`${c.username} doit se reconnecter une fois à Baro pour activer le chiffrement`);
@@ -543,6 +555,7 @@ async function sendEncrypted(c, text, imageDataUrl, media = null, reply = null, 
     text,
     reply,
     forwarded,
+    statusReply: cleanStatusReply(statusReply),
     image: imageBytes ? URL.createObjectURL(new Blob([imageBytes], { type: 'image/jpeg' })) : null,
     voice: media?.kind === 'voice' ? { url, d } : null,
     video: media?.kind === 'video' ? { th: media.th, d, w: media.w, h: media.h, url, load: async () => url } : null,
@@ -1800,6 +1813,7 @@ function renderMessages(scroll = true) {
         showSender ? h('div', { class: 'sender', style: `color:hsl(${hueOf(senderName)} 55% var(--name-l))` }, senderName) : null,
         p.forwarded ? h('div', { class: 'fwd' }, '↪️ Transféré') : null,
         p.reply ? quoteBlock(c, p.reply) : null,
+        p.statusReply && !isGroup(c) ? statusQuote(c, m, p.statusReply) : null,
         p.image ? h('img', { src: p.image, alt: 'Photo', onclick: () => window.open(p.image, '_blank') }) : null,
         p.voice ? voicePlayer(m.id, p.voice) : null,
         p.video ? videoBubble(m.id, p.video) : null,
@@ -2076,6 +2090,35 @@ function renderReplyBar() {
     h('button', { type: 'button', class: 'icon-btn', title: 'Annuler la réponse', onclick: () => clearReply() }, '✕'));
 }
 // Citation en haut d'une bulle ; un clic ramène au message d'origine
+// Réponse à un statut : « Ton statut » / « Statut de X », avec son aperçu.
+// Un appui rouvre le statut s'il est encore en ligne (24 h).
+const STATUS_KIND_LABEL = { text: '', photo: '📷 Photo', video: '🎬 Vidéo', voice: '🎤 Vocal' };
+function findStatus(id) {
+  for (const g of state.statusGroups || []) {
+    const i = g.items.findIndex((x) => x.id === id);
+    if (i >= 0) return { g, i };
+  }
+  return null;
+}
+function statusQuote(c, m, s) {
+  const mine = m.from === state.me.id; // j'ai répondu au statut de mon ami
+  const label = [STATUS_KIND_LABEL[s.k], s.t].filter(Boolean).join(' · ') || 'Statut';
+  const thumb = s.th
+    ? h('img', { class: 'squote-thumb', src: s.th, alt: '' })
+    : h('div', { class: 'squote-thumb' + (s.k === 'voice' ? ' voice' : ''), style: `background:${s.bg || 'var(--brand)'}` }, s.k === 'voice' ? '🎤' : (s.t || '').slice(0, 14));
+  return h('div', {
+    class: 'quote squote', title: 'Voir le statut',
+    onclick: (e) => {
+      e.stopPropagation();
+      const f = findStatus(s.id);
+      if (!f) return toast('Ce statut a disparu (les statuts restent 24 h)');
+      openStory(f.g.user.id, f.i);
+    },
+  }, h('div', { class: 'squote-body' },
+    h('div', { class: 'quote-name' }, mine ? `Statut de ${c.username}` : 'Ton statut'),
+    h('div', { class: 'quote-text' }, label)), thumb);
+}
+
 function quoteBlock(c, r) {
   const orig = state.messages.find((x) => x.id === r.id);
   let text = r.t;
@@ -4283,16 +4326,93 @@ $('#storySound').onclick = () => {
 document.addEventListener('visibilitychange', () => {
   if (!story.media) return;
   if (document.visibilityState === 'hidden') story.media.pause();
-  else if (!locked) story.media.play().catch(() => {});
+  else if (!locked && !story.paused) story.media.play().catch(() => {});
 });
 
-function openStory(userId) {
+function openStory(userId, index = null) {
   const g = state.statusGroups.find((x) => x.user.id === userId);
   if (!g) return;
   story.userId = userId;
-  story.index = Math.max(0, g.items.findIndex((i) => !i.seen));
+  story.index = index ?? Math.max(0, g.items.findIndex((i) => !i.seen));
   $('#statusViewer').classList.remove('hidden');
   showStoryItem();
+}
+
+// ---- Répondre à un statut : la réponse part en message privé (chiffré) à son auteur ----
+// Pendant qu'on écrit, le statut est en pause.
+function pauseStory() {
+  if (story.paused) return;
+  story.paused = true;
+  story.pausedAt = performance.now();
+  story.media?.pause();
+}
+function resumeStory() {
+  if (!story.paused) return;
+  story.paused = false;
+  story.start += performance.now() - story.pausedAt; // le temps passé en pause ne compte pas
+  if (story.media && !locked) story.media.play().catch(() => {});
+}
+// Petite miniature JPEG d'une photo de statut, pour l'aperçu dans la réponse
+function statusThumb(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 120 / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.width * s));
+      cv.height = Math.max(1, Math.round(img.height * s));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      for (const q of [0.7, 0.5, 0.3]) {
+        const url = cv.toDataURL('image/jpeg', q);
+        if (url.length <= 16000) return resolve(url);
+      }
+      resolve(null);
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+function storyReplyForm(g, item) {
+  const input = h('input', { type: 'text', id: 'storyReplyInput', maxlength: '2000', placeholder: 'Répondre…', autocomplete: 'off', enterkeyhint: 'send' });
+  const send = h('button', { type: 'submit', class: 'story-reply-send', title: 'Envoyer', 'aria-label': 'Envoyer la réponse' }, '➤');
+  input.addEventListener('pointerdown', pauseStory);
+  input.addEventListener('focus', pauseStory);
+  input.addEventListener('input', pauseStory);
+  input.addEventListener('blur', () => setTimeout(() => {
+    if (!input.value.trim() && document.activeElement !== input && !send.disabled) resumeStory();
+  }, 150));
+  const form = h('form', { class: 'story-reply', id: 'storyReply' }, input, send);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    const c = friend(g.user.id);
+    if (!c) return toast("Vous n'êtes plus amis : impossible de répondre");
+    send.disabled = true;
+    input.disabled = true;
+    try {
+      const sr = {
+        id: item.id,
+        k: item.video ? 'video' : item.audio ? 'voice' : item.image ? 'photo' : 'text',
+        t: (item.text || '').slice(0, 120),
+        th: await statusThumb(item.video ? item.poster : item.image),
+        bg: item.image || item.video ? null : item.bg,
+      };
+      const m = await sendEncrypted(c, text, null, null, null, false, sr);
+      onMessage(m);
+      input.value = '';
+      toast('Réponse envoyée à ' + g.user.username);
+      input.blur();
+      resumeStory();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      send.disabled = false;
+      input.disabled = false;
+    }
+  };
+  return form;
 }
 
 function showStoryItem() {
@@ -4307,6 +4427,7 @@ function showStoryItem() {
   $('#statusViewer').style.background = item.image || item.video ? '#111' : item.bg;
   cancelAnimationFrame(story.raf);
   stopStoryVideo();
+  story.paused = false;
   const caption = item.text ? h('div', { class: 'caption' }, item.text) : null;
   let v = null;
   const isAudio = !!item.audio && !item.video;
@@ -4336,7 +4457,8 @@ function showStoryItem() {
       : h('div', { class: 'text' }, item.text));
   }
   renderStorySound();
-  $('#storyFooter').textContent = isMine ? `👁 Vu par ${item.views} ami(s)` : '';
+  if (isMine) $('#storyFooter').textContent = `👁 Vu par ${item.views} ami(s)`;
+  else $('#storyFooter').replaceChildren(storyReplyForm(g, item));
 
   if (!isMine && !item.seen) {
     item.seen = true;
@@ -4369,6 +4491,7 @@ function showStoryItem() {
     });
   }
   const tick = (now) => {
+    if (story.paused) { story.raf = requestAnimationFrame(tick); return; } // on écrit une réponse
     let p;
     if (timed) p = Math.min(1, (now - story.start) / STORY_DURATION);
     else p = Math.min(1, v.currentTime / (Number.isFinite(v.duration) && v.duration > 0 ? v.duration : item.d || 1));
@@ -4394,7 +4517,9 @@ function prevStory() {
 function closeStory() {
   cancelAnimationFrame(story.raf);
   stopStoryVideo();
+  story.paused = false;
   $('#storyContent').replaceChildren();
+  $('#storyFooter').replaceChildren();
   renderStorySound();
   $('#statusViewer').classList.add('hidden');
   story.userId = null;
