@@ -38,6 +38,38 @@ function avatar(u, size = 40) {
   }, u.username[0].toUpperCase());
 }
 
+// ---- Photo de profil en grand : appui sur la photo (ligne, en-tête, fiche…) ----
+function openPhotoViewer(src, name, actions = []) {
+  closePhotoViewer();
+  const el = h('div', { class: 'photo-viewer', id: 'photoViewer', role: 'dialog', 'aria-label': 'Photo de ' + name },
+    h('div', { class: 'pv-head' }, h('div', { class: 'pv-name' }, name),
+      h('button', { type: 'button', class: 'icon-btn', title: 'Fermer', onclick: closePhotoViewer }, '✕')),
+    h('div', { class: 'pv-body' }, h('img', { src, alt: 'Photo de profil de ' + name })),
+    actions.length ? h('div', { class: 'pv-actions' }, ...actions) : null);
+  // Appui à côté de la photo : fermer
+  el.onclick = (e) => { if (e.target === el || e.target.classList.contains('pv-body')) closePhotoViewer(); };
+  document.body.append(el);
+}
+function closePhotoViewer() {
+  $('#photoViewer')?.remove();
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoViewer(); });
+// Rend une photo cliquable (sans déclencher l'action de la ligne autour) ; rien à agrandir sans photo
+function zoomAvatar(el, src, name, actions) {
+  if (!src) return el;
+  el.classList.add('zoomable');
+  el.title = 'Voir la photo';
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    openPhotoViewer(src, name, actions ? actions() : []);
+  });
+  return el;
+}
+const convPhoto = (c) => (isGroup(c) ? c.photo : c.avatar) || null;
+const zoomConv = (c, size) => zoomAvatar(convAvatar(c, size), convPhoto(c), convName(c));
+const zoomUser = (u, size) => zoomAvatar(avatar(u, size), u.avatar, u.username);
+
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 const hhmm = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 function shortTime(t) {
@@ -850,7 +882,9 @@ async function refresh() {
 
 // ---------- En-tête, menu et onglets ----------
 function renderMe() {
-  $('#meBox').replaceChildren(avatar(state.me, 40), h('div', { class: 'name' }, state.me.username));
+  $('#meBox').replaceChildren(zoomAvatar(avatar(state.me, 40), state.me.avatar, state.me.username + ' (moi)', () => [
+    h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); $('#changeAvatar').click(); } }, '📷 Changer ma photo'),
+  ]), h('div', { class: 'name' }, state.me.username));
   $('#modBtn').classList.toggle('hidden', !state.me.moderator);
   $('#modBadge').textContent = state.openReports;
   $('#modBadge').classList.toggle('hidden', !state.openReports);
@@ -1373,7 +1407,7 @@ function renderGroupInfo(groupId) {
   body.push(h('div', { class: 'photo-head' },
     admin ? photoPicker(g.photo, 112, changePhoto)
       : g.photo ? h('img', { class: 'avatar', src: g.photo, alt: '', style: 'width:112px;height:112px;cursor:zoom-in', onclick: () => window.open(g.photo, '_blank') })
-      : convAvatar(g, 112),
+      : zoomConv(g, 112),
     admin && g.photo ? h('button', {
       type: 'button', class: 'small-btn ghost',
       onclick: () => confirm('Supprimer la photo du groupe ?') && serverAction('group:photo', { groupId, image: null }, 'Photo supprimée'),
@@ -1479,7 +1513,7 @@ function openUserSheet(user, groupId = null) {
   actions.push(isBlocked(user.id)
     ? h('button', { type: 'button', class: 'sheet-action', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
     : h('button', { type: 'button', class: 'sheet-action danger', onclick: async () => { if (await block(user)) closeModal(); } }, '🚫 Bloquer'));
-  showModal(user.username, [h('div', { class: 'sheet-head' }, avatar(user, 72), h('div', { class: 'name' }, user.username)), ...actions]);
+  showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(user, 72), h('div', { class: 'name' }, user.username)), ...actions]);
 }
 
 async function block(user) {
@@ -1628,7 +1662,7 @@ function chatRow(c) {
     type: 'button', class: 'row' + (state.active?.key === c.key ? ' active' : ''), onclick: () => openChat(c.key),
     oncontextmenu: (e) => { e.preventDefault(); openChatActions(c); },
   },
-    h('div', { class: c.online ? 'dot-online' : '' }, convAvatar(c, 48)),
+    h('div', { class: c.online ? 'dot-online' : '' }, zoomConv(c, 48)),
     h('div', { class: 'body' },
       h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), time ? h('span', { class: 'time' }, shortTime(time)) : null),
       h('div', { class: 'bottom' },
@@ -1697,7 +1731,7 @@ function renderChatHead() {
     ? [...c.members].sort(byName).map((m) => (m.id === state.me.id ? 'Toi' : m.username)).join(', ')
     : c.online ? 'en ligne' : 'hors ligne';
   const peer = $('#chatPeer');
-  peer.replaceChildren(convAvatar(c, 40), h('div', { style: 'min-width:0' },
+  peer.replaceChildren(zoomConv(c, 40), h('div', { style: 'min-width:0' },
     h('div', { class: 'name' }, convName(c), c.ephemeral ? h('span', { class: 'eph-badge', title: 'Messages éphémères : ' + EPHEMERAL_LABEL[c.ephemeral] }, ' ⏱️') : null,
       isMutedConv(c) ? h('span', { class: 'mute-badge', title: 'En sourdine ' + muteLabel(c) }, ' 🔕') : null),
     h('div', { class: 'sub', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, sub)));
@@ -2930,7 +2964,7 @@ function openChatActions(c) {
     const fresh = convByKey(c.key);
     if (!fresh) return closeModal();
     showModal(convName(fresh), [
-      h('div', { class: 'sheet-head' }, convAvatar(fresh, 64), h('div', { class: 'name' }, convName(fresh))),
+      h('div', { class: 'sheet-head' }, zoomConv(fresh, 64), h('div', { class: 'name' }, convName(fresh))),
       archiveRow(fresh), muteRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
@@ -4256,7 +4290,7 @@ function renderFriends() {
     h('span', {}, h('b', {}, 'Inviter un ami avec un lien'), h('br'), h('small', {}, 'Par QR code, SMS, WhatsApp… Vous serez amis directement.')))];
   if (state.incoming.length) {
     nodes.push(h('h3', {}, 'Demandes reçues'));
-    state.incoming.forEach((r) => nodes.push(h('div', { class: 'row' }, avatar(r.user, 40),
+    state.incoming.forEach((r) => nodes.push(h('div', { class: 'row' }, zoomUser(r.user, 40),
       h('div', { class: 'body' }, h('div', { class: 'name' }, r.user.username)),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'small-btn', onclick: () => respond(r.id, true) }, 'Accepter'),
@@ -4264,14 +4298,14 @@ function renderFriends() {
   }
   if (state.outgoing.length) {
     nodes.push(h('h3', {}, 'Demandes envoyées'));
-    state.outgoing.forEach((r) => nodes.push(h('div', { class: 'row' }, avatar(r.user, 40),
+    state.outgoing.forEach((r) => nodes.push(h('div', { class: 'row' }, zoomUser(r.user, 40),
       h('div', { class: 'body' }, h('div', { class: 'name' }, r.user.username), h('div', { class: 'preview' }, 'En attente de réponse')),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'small-btn ghost', onclick: () => emit('friend:remove', { userId: r.user.id }).catch((e) => toast(e.message)) }, 'Annuler')))));
   }
   nodes.push(h('h3', {}, `Mes amis (${state.friends.length})`));
   if (!state.friends.length) nodes.push(h('p', { class: 'placeholder' }, 'Cherche un pseudo ci-dessus pour envoyer une demande.'));
   [...state.friends].sort(byName).forEach((f) => nodes.push(h('div', { class: 'row' },
-    h('div', { class: f.online ? 'dot-online' : '' }, avatar(f, 40)),
+    h('div', { class: f.online ? 'dot-online' : '' }, zoomUser(f, 40)),
     h('div', { class: 'body' }, h('div', { class: 'name' }, f.username), h('div', { class: 'preview' }, f.online ? 'en ligne' : 'hors ligne')),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'small-btn ghost', onclick: () => openChatFromFriends(f.id) }, 'Discuter'),

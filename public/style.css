@@ -270,6 +270,20 @@ div.squote-thumb.voice { font-size: 20px; }
 .story-reply input:focus { border-color: #fff; background: rgba(0,0,0,.45); }
 .story-reply-send { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #fff; color: var(--brand-dark, #4527a0); font-size: 18px; }
 .story-reply-send:disabled { opacity: .5; }
+/* Photo de profil en grand */
+.avatar.zoomable { cursor: zoom-in; }
+.photo-viewer { position: fixed; inset: 0; z-index: 62; background: rgba(0,0,0,.92); color: #fff; display: flex; flex-direction: column; }
+.pv-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 12px 20px; }
+.pv-name { font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-head .icon-btn { color: #fff; }
+.pv-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.pv-body img { width: min(100%, 75vh, 560px); height: auto; max-height: 100%; object-fit: contain; border-radius: 6px; animation: pv-in .18s ease-out; }
+@keyframes pv-in { from { transform: scale(.85); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pv-body img { animation: none; } }
+.pv-actions { display: flex; justify-content: center; gap: 10px; padding: 14px 14px 24px; }
+.pv-actions .small-btn { padding: 10px 18px; font-size: 15px; }
+body.locked .photo-viewer { display: none; }
+
 /* Lien d'invitation */
 .invite-btn { display: flex; align-items: center; gap: 12px; width: calc(100% - 24px); margin: 10px 12px 4px; padding: 12px 14px; text-align: left; border-radius: 12px; background: var(--bg, #f0f2f5); color: var(--text, #111); line-height: 1.35; }
 .invite-btn small { color: var(--muted, #667781); }
@@ -282,7 +296,7 @@ div.squote-thumb.voice { font-size: 20px; }
 .invite-qr { background: #fff; padding: 8px; border-radius: 14px; border: 1px solid var(--line, #ddd); line-height: 0; }
 .invite-qr img { width: 200px; height: 200px; image-rendering: pixelated; }
 .invite-qr-help { font-size: 14px; margin: 8px 0 4px; }
-.qr-full { position: fixed; inset: 0; z-index: 60; background: #fff; color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; text-align: center; cursor: pointer; }
+.qr-full { position: fixed; inset: 0; z-index: 62; background: #fff; color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; text-align: center; cursor: pointer; }
 .qr-full img { width: min(86vw, 70vh, 460px); height: auto; image-rendering: pixelated; }
 .qr-full p { font-size: 18px; font-weight: 700; margin: 0; }
 .qr-full small { color: #667781; }
