@@ -775,6 +775,7 @@ function logoutLocal() {
   resetE2E();
   closeModal();
   closeChat();
+  clearDrafts(); // les brouillons restent privés : effacés à la déconnexion
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
   Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, starred: {} });
@@ -1721,6 +1722,47 @@ async function renderModeration() {
   showModal('Modération', body);
 }
 
+// ---------- Brouillons ----------
+// Message commencé mais pas envoyé : gardé pour chaque discussion, sur cet appareil seulement
+// (jamais envoyé au serveur), et effacé à la déconnexion.
+let drafts = null;
+let draftsOwner = null;
+const draftStore = (id) => 'baroDrafts:' + id;
+function loadDrafts() {
+  if (drafts && draftsOwner === state.me?.id) return drafts;
+  draftsOwner = state.me?.id;
+  drafts = Object.create(null);
+  try {
+    const d = JSON.parse(localStorage.getItem(draftStore(draftsOwner)) || '{}');
+    if (d && typeof d === 'object' && !Array.isArray(d)) {
+      for (const [k, v] of Object.entries(d)) if (typeof v === 'string' && v.trim()) drafts[k] = v.slice(0, 2000);
+    }
+  } catch { /* stockage illisible : on repart de zéro */ }
+  return drafts;
+}
+function getDraft(key) {
+  if (!state.me || !key) return '';
+  return loadDrafts()[key] || '';
+}
+function setDraft(key, text) {
+  if (!state.me || !key) return;
+  const d = loadDrafts();
+  if (text.trim()) d[key] = text.slice(0, 2000);
+  else if (key in d) delete d[key];
+  else return;
+  try {
+    if (Object.keys(d).length) localStorage.setItem(draftStore(draftsOwner), JSON.stringify(d));
+    else localStorage.removeItem(draftStore(draftsOwner));
+  } catch { /* stockage plein ou indisponible : le brouillon reste en mémoire */ }
+}
+function clearDrafts() {
+  if (state.me) try { localStorage.removeItem(draftStore(state.me.id)); } catch { /* stockage indisponible */ }
+  drafts = null;
+  draftsOwner = null;
+}
+// Le champ de saisie de la discussion ouverte devient son brouillon
+const saveActiveDraft = () => state.active && setDraft(state.active.key, $('#msgInput').value);
+
 // ---------- Onglet Discussions ----------
 function previewOf(c) {
   const m = c.last;
@@ -1743,6 +1785,7 @@ const plainLabel = (p) => (statusReaction(p) ? `a réagi ${p.text} à ton statut
 // Une ligne de la liste des discussions ; appui long ou clic droit : archiver, mettre en sourdine
 function chatRow(c) {
   const typing = typingText(c);
+  const draft = state.active?.key !== c.key && getDraft(c.key); // pas pour la discussion ouverte : on le voit déjà
   const time = c.last?.at || c.createdAt;
   return h('button', {
     type: 'button', class: 'row' + (state.active?.key === c.key ? ' active' : ''), onclick: () => openChat(c.key),
@@ -1753,7 +1796,8 @@ function chatRow(c) {
       h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), time ? h('span', { class: 'time' }, shortTime(time)) : null),
       h('div', { class: 'bottom' },
         h('span', { class: 'preview' + (typing || c.call?.length ? ' typing' : '') },
-          typing || (c.call?.length ? `📹 Appel en cours (${c.call.length})` : previewOf(c))),
+          typing || (c.call?.length ? `📹 Appel en cours (${c.call.length})`
+            : draft ? [h('span', { class: 'draft-label' }, '✏️ Brouillon : '), draft.replace(/\s+/g, ' ').trim()] : previewOf(c))),
         h('span', { class: 'row-icons' },
           c.mentioned && c.unread ? h('span', { class: 'badge mention-badge', title: 'On t\'a mentionné' }, '@') : null,
           isMutedConv(c) ? h('span', { class: 'mute-icon', title: 'En sourdine' }, '🔕') : null,
@@ -1849,7 +1893,7 @@ async function openChat(key) {
   const c = convByKey(key);
   if (!c) return;
   const switching = state.active?.key !== key;
-  if (switching) stopTyping();
+  if (switching) { stopTyping(); saveActiveDraft(); }
   state.active = c;
   $('#chatEmpty').classList.add('hidden');
   $('#chatView').classList.remove('hidden');
@@ -1859,8 +1903,9 @@ async function openChat(key) {
     cancelRecording();
     state.messages = [];
     renderMessages();
-    $('#msgInput').value = '';
+    $('#msgInput').value = getDraft(key); // ✏️ le brouillon revient
     updateSendBtn();
+    renderChats(); // le brouillon de la discussion quittée apparaît dans la liste
   }
   renderReplyBar();
   if (switching) { pins = []; pinIndex = 0; renderPinBar(); closeSearch(); hideMentionBox(); scheduled = []; renderSchedBar(); }
@@ -1883,6 +1928,7 @@ async function openChat(key) {
 
 function closeChat() {
   stopTyping();
+  saveActiveDraft();
   cancelRecording();
   replying = null;
   closeSearch();
@@ -3002,6 +3048,7 @@ function pickMention(u) {
   const pos = before.length + ins.length;
   input.focus();
   input.setSelectionRange(pos, pos);
+  saveActiveDraft();
   hideMentionBox();
   updateSendBtn();
 }
@@ -3215,18 +3262,25 @@ $('#composer').onsubmit = async (e) => {
   const text = input.value.trim();
   if (!state.active) return;
   if (!text) return startRecording();
+  const c = state.active;
   input.value = '';
+  setDraft(c.key, '');
   updateSendBtn();
   stopTyping();
-  const c = state.active;
   const reply = replyFor(c);
   try {
     const sent = await sendEncrypted(c, text, null, null, reply);
     clearReply(reply);
     onMessage(sent);
   } catch (err) {
-    input.value = text;
-    updateSendBtn();
+    // Pas envoyé : le texte revient (dans le champ, ou en brouillon si on a changé de discussion)
+    if (state.active?.key === c.key) {
+      if (!input.value.trim()) { input.value = text; saveActiveDraft(); }
+      updateSendBtn();
+    } else if (!getDraft(c.key)) {
+      setDraft(c.key, text);
+      renderChats();
+    }
     toast(err.message);
   }
 };
@@ -3238,6 +3292,7 @@ function updateSendBtn() {
   btn.classList.toggle('mic', voice);
 }
 $('#msgInput').addEventListener('input', updateSendBtn);
+$('#msgInput').addEventListener('input', saveActiveDraft); // ✏️ gardé à chaque lettre
 
 // ---------- Messages programmés ----------
 // Écrits et chiffrés maintenant sur l'appareil, gardés par le serveur (qui ne peut pas les lire)
@@ -3357,6 +3412,7 @@ function openSchedule(c, text = '') {
       toast(`⏰ Message programmé : ${whenLabel(t)}`);
       if (fromComposer && state.active?.key === c.key && $('#msgInput').value.trim() === text) {
         $('#msgInput').value = '';
+        setDraft(c.key, '');
         updateSendBtn();
         stopTyping();
       }

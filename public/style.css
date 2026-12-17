@@ -140,6 +140,7 @@ button.row:hover, .row.clickable:hover { background: var(--bg); }
 .row .bottom { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-top: 2px; }
 .row .preview { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .preview.typing { color: var(--accent); font-weight: 600; }
+.row .preview .draft-label { color: var(--danger); font-weight: 600; } /* ✏️ Brouillon : … */
 .row .actions { display: flex; gap: 6px; flex: none; }
 .search { padding: 10px 12px; }
 .search input { width: 100%; padding: 9px 14px; border-radius: 10px; border: 0; background: var(--bg); outline: none; }
