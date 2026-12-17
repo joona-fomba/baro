@@ -733,7 +733,8 @@ app.post('/api/register', (req, res) => {
   const password = String(req.body.password || '');
   if (TERMS_REQUIRED && req.body.acceptTerms !== true)
     return res.status(400).json({ error: "Accepte les conditions d'utilisation pour créer un compte" });
-  if (INVITE_CODE) {
+  const inviter = inviterByCode(req.body.ref); // lien d'invitation d'un membre : vaut code d'invitation
+  if (INVITE_CODE && !inviter) {
     // Compte dans le quota d'inscriptions : on ne peut pas essayer les codes à la chaîne
     const ok = sameText(String(req.body.invite || '').trim(), INVITE_CODE);
     if (!ok) {
@@ -753,7 +754,23 @@ app.post('/api/register', (req, res) => {
   if (req.body.acceptTerms === true) user.termsAcceptedAt = Date.now();
   db.users.push(user);
   ensureModerator(); // le tout premier compte devient modérateur
-  res.json({ token: newSession(user), user: publicUser(user) });
+  let invitedBy = null;
+  if (inviter) {
+    try { invitedBy = publicUser(acceptInvite(req.body.ref, user.id, true).inviter); } catch {} // le compte est créé quand même
+  }
+  res.json({ token: newSession(user), user: publicUser(user), invitedBy });
+});
+
+// Qui m'invite ? (pour l'écran d'accueil du lien) — rien d'autre que le pseudo et la photo
+app.get('/api/invite/:code', (req, res) => {
+  const wait = LIMITS.loginIp[0].wait(clientIp(req));
+  if (wait) return res.status(429).json({ error: 'Trop de demandes' });
+  const u = inviterByCode(req.params.code);
+  if (!u) {
+    LIMITS.loginIp[0].take(clientIp(req)); // on ne devine pas les liens à la chaîne
+    return res.status(404).json({ error: "Ce lien d'invitation n'est plus valable" });
+  }
+  res.json({ user: publicUser(u) });
 });
 
 app.post('/api/login', (req, res) => {
@@ -792,6 +809,38 @@ const activeMutes = (user) => Object.fromEntries(Object.entries(user?.muted || {
 
 // Envoie une notification push à un utilisateur, seulement s'il n'a pas Baro ouvert
 // (sinon l'application l'avertit déjà elle-même).
+// ---- Lien d'invitation personnel : https://…/?i=<code> ----
+// Qui ouvre le lien et crée son compte (ou se connecte) devient directement ami avec l'auteur du lien.
+const inviterByCode = (code) => {
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{12,32}$/.test(code)) return null;
+  const u = db.users.find((x) => x.inviteCode === code);
+  return u && !u.banned ? u : null;
+};
+function inviteCodeOf(user) {
+  if (!user.inviteCode) { user.inviteCode = crypto.randomBytes(12).toString('base64url'); save(); }
+  return user.inviteCode;
+}
+// Renvoie l'auteur du lien si l'amitié est faite (ou existait déjà), sinon lève une erreur
+function acceptInvite(code, uid, isNew) {
+  const inviter = inviterByCode(code);
+  if (!inviter) throw new Error("Ce lien d'invitation n'est plus valable");
+  if (inviter.id === uid) throw new Error("C'est ton propre lien d'invitation");
+  if (hasBlocked(uid, inviter.id) || hasBlocked(inviter.id, uid)) throw new Error("Ce lien d'invitation n'est plus valable");
+  const f = findFriendship(uid, inviter.id);
+  if (f?.status === 'accepted') return { inviter, already: true };
+  if (f) f.status = 'accepted';
+  else db.friendships.push({ id: newId(), from: inviter.id, to: uid, status: 'accepted', at: Date.now(), via: 'invite' });
+  save();
+  toUsers(uid, inviter.id).emit('friends:changed');
+  toUsers(uid, inviter.id).emit('status:changed');
+  pushTo(inviter.id, {
+    title: isNew ? 'Ton invitation a marché 🎉' : 'Nouvel ami',
+    body: isNew ? `${uname(uid)} a rejoint Baro grâce à ton lien : vous êtes amis` : `${uname(uid)} a ouvert ton lien d'invitation : vous êtes amis`,
+    tag: 'friends', url: '/?c=u:' + uid,
+  });
+  return { inviter, already: false };
+}
+
 function pushTo(userId, { title, body, tag, url, icon }) {
   const user = userById(userId);
   if (!user || user.banned || online.has(userId)) return;
@@ -928,6 +977,19 @@ io.on('connection', (socket) => {
     }
     save();
     toUsers(uid, userId).emit('friends:changed');
+  });
+
+  // Mon lien d'invitation (créé à la demande) ; reset : nouveau lien, l'ancien ne marche plus
+  on('invite:get', ({ reset } = {}) => {
+    const me = userById(uid);
+    if (reset) { limit('profile'); delete me.inviteCode; }
+    return { code: inviteCodeOf(me) };
+  });
+  // Lien ouvert alors qu'on a déjà un compte (connecté ou après connexion)
+  on('invite:accept', ({ code }) => {
+    limit('friendRequest');
+    const { inviter, already } = acceptInvite(code, uid, false);
+    return { user: publicUser(inviter), already };
   });
 
   on('friend:respond', ({ id, accept }) => {

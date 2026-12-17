@@ -673,10 +673,15 @@ $('#authForm').onsubmit = async (e) => {
     const r = await fetch('/api/' + authMode, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: f.username.value, password: f.password.value, invite: f.invite.value, acceptTerms: f.terms.checked }),
+      body: JSON.stringify({ username: f.username.value, password: f.password.value, invite: f.invite.value, acceptTerms: f.terms.checked, ...(authMode === 'register' && pendingInvite() ? { ref: pendingInvite() } : {}) }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Erreur');
+    if (authMode === 'register' && pendingInvite()) {
+      clearInvite(); // le lien a servi à l'inscription
+      invitedBy = d.invitedBy || null;
+    }
+    $('#inviteWelcome').classList.add('hidden');
     state.token = d.token;
     localStorage.setItem('token', d.token);
     f.reset();
@@ -743,6 +748,7 @@ function connect() {
         openFromUrl(pendingUrl); // arrivée depuis le clic sur une notification
         pendingUrl = null;
       } else if (state.active) openChat(state.active.key);
+      handlePendingInvite();
     } catch (e) {
       showApp(); // ne jamais rester bloqué sur la roue
       toast(e.message);
@@ -4245,7 +4251,9 @@ function renderFriends() {
   badge.textContent = state.incoming.length;
   badge.classList.toggle('hidden', !state.incoming.length);
 
-  const nodes = [];
+  const nodes = [h('button', { type: 'button', class: 'invite-btn', id: 'inviteBtn', onclick: () => openInvite() },
+    h('span', { class: 'invite-icon' }, '🔗'),
+    h('span', {}, h('b', {}, 'Inviter un ami avec un lien'), h('br'), h('small', {}, 'Par SMS, WhatsApp… Vous serez amis directement.')))];
   if (state.incoming.length) {
     nodes.push(h('h3', {}, 'Demandes reçues'));
     state.incoming.forEach((r) => nodes.push(h('div', { class: 'row' }, avatar(r.user, 40),
@@ -5531,6 +5539,99 @@ navigator.serviceWorker?.addEventListener('message', (e) => {
   if (e.data?.type === 'open' && state.me) openFromUrl(e.data.url);
 });
 
+// ---------- Lien d'invitation (?i=<code>) ----------
+// Le code est gardé jusqu'à ce qu'on ait un compte : à l'inscription, ou juste après la connexion.
+const INVITE_KEY = 'baroInvite';
+const pendingInvite = () => { try { return localStorage.getItem(INVITE_KEY); } catch { return null; } };
+const clearInvite = () => { try { localStorage.removeItem(INVITE_KEY); } catch {} };
+let invitedBy = null; // ami obtenu à l'inscription, annoncé une fois connecté
+{
+  const code = new URLSearchParams(location.search).get('i');
+  if (code && /^[A-Za-z0-9_-]{12,32}$/.test(code)) try { localStorage.setItem(INVITE_KEY, code); } catch {}
+}
+// Écran d'inscription : « lena t'invite sur Baro »
+async function showInviteWelcome() {
+  const code = pendingInvite();
+  const box = $('#inviteWelcome');
+  if (!code) return box.classList.add('hidden');
+  try {
+    const r = await fetch('/api/invite/' + encodeURIComponent(code));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Lien invalide');
+    box.replaceChildren(avatar(d.user, 48), h('div', {},
+      h('b', {}, `${d.user.username} t'invite sur Baro 👋`),
+      h('div', {}, 'Crée ton compte (ou connecte-toi) : vous serez amis directement.')));
+    box.classList.remove('invalid');
+    document.querySelector('.seg button[data-mode="register"]')?.click();
+  } catch (e) {
+    clearInvite();
+    box.replaceChildren(h('div', {}, `⚠️ ${e.message}. Tu peux quand même créer un compte.`));
+    box.classList.add('invalid');
+  }
+  box.classList.remove('hidden');
+}
+// Une fois connecté : on annonce le nouvel ami, ou on accepte le lien ouvert avec un compte existant
+async function handlePendingInvite() {
+  if (invitedBy) {
+    const u = invitedBy;
+    invitedBy = null;
+    toast(`🎉 Tu es maintenant ami avec ${u.username}`);
+    if (friend(u.id)) openChat('u:' + u.id);
+    return;
+  }
+  const code = pendingInvite();
+  if (!code) return;
+  try {
+    const { user, already } = await emit('invite:accept', { code });
+    clearInvite();
+    await refresh();
+    toast(already ? `Tu es déjà ami avec ${user.username}` : `🎉 Tu es maintenant ami avec ${user.username}`);
+    if (friend(user.id)) openChat('u:' + user.id);
+  } catch (e) {
+    if (e.message === 'Connexion au serveur perdue' || e.message === 'Le serveur ne répond pas') return; // on réessaiera
+    clearInvite();
+    toast(e.message);
+  }
+}
+
+// Mon lien à partager
+const inviteLink = (code) => `${location.origin}/?i=${code}`;
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const t = h('textarea', { style: 'position:fixed;opacity:0' }, text);
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  return ok;
+}
+async function openInvite(reset = false) {
+  modalRender = null;
+  let code;
+  try {
+    ({ code } = await emit('invite:get', { reset }));
+  } catch (e) {
+    return toast(e.message);
+  }
+  const link = inviteLink(code);
+  const message = `Rejoins-moi sur Baro 💬 : ${link}`;
+  const field = h('input', { class: 'invite-link', id: 'inviteLink', readonly: true, value: link, onclick: (e) => e.target.select() });
+  const btn = (label, onclick, cls = 'small-btn') => h('button', { type: 'button', class: cls, onclick }, label);
+  const actions = h('div', { class: 'invite-actions' },
+    navigator.share ? btn('📤 Partager', () => navigator.share({ title: 'Baro', text: message }).catch(() => {}), 'primary') : null,
+    btn('📋 Copier', async () => toast((await copyText(link)) ? 'Lien copié' : 'Copie impossible : sélectionne le lien')),
+    h('a', { class: 'small-btn', href: 'sms:?&body=' + encodeURIComponent(message) }, '💬 SMS'),
+    h('a', { class: 'small-btn', href: 'https://wa.me/?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener' }, 'WhatsApp'));
+  showModal('Inviter un ami', [
+    h('p', {}, 'Envoie ce lien à un ami. Quand il l\'ouvre et crée son compte, vous êtes amis directement.'),
+    field, actions,
+    h('p', { class: 'muted invite-note' }, 'Toute personne qui a ce lien peut devenir ton amie. Tu l\'as envoyé à la mauvaise personne ? ',
+      h('button', { type: 'button', class: 'link-btn', id: 'inviteReset', onclick: () => {
+        if (confirm("Créer un nouveau lien ? L'ancien ne marchera plus.")) openInvite(true).then(() => toast('Nouveau lien créé'));
+      } }, 'Créer un nouveau lien')),
+  ]);
+}
+
 // ---------- Démarrage ----------
 let pendingUrl = location.search ? location.href : null;
 if (location.search) history.replaceState(null, '', '/');
@@ -5539,4 +5640,7 @@ if (state.token) {
   // Si le serveur dort (hébergement gratuit), on explique pourquoi ça tourne longtemps
   connectingTimer = setTimeout(() => $('#connectingHint')?.classList.remove('hidden'), 6000);
   connect();
-} else showAuth();
+} else {
+  showAuth();
+  showInviteWelcome();
+}

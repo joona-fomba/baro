@@ -270,6 +270,19 @@ div.squote-thumb.voice { font-size: 20px; }
 .story-reply input:focus { border-color: #fff; background: rgba(0,0,0,.45); }
 .story-reply-send { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #fff; color: var(--brand-dark, #4527a0); font-size: 18px; }
 .story-reply-send:disabled { opacity: .5; }
+/* Lien d'invitation */
+.invite-btn { display: flex; align-items: center; gap: 12px; width: calc(100% - 24px); margin: 10px 12px 4px; padding: 12px 14px; text-align: left; border-radius: 12px; background: var(--bg, #f0f2f5); color: var(--text, #111); line-height: 1.35; }
+.invite-btn small { color: var(--muted, #667781); }
+.invite-icon { width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--brand); display: grid; place-items: center; font-size: 19px; }
+.invite-link { width: 100%; padding: 10px 12px; border: 1px solid var(--line, #ccc); border-radius: 10px; background: var(--input, #fff); color: inherit; font-size: 14px; margin: 4px 0 12px; }
+.invite-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.invite-actions .small-btn, .invite-actions .primary { padding: 9px 14px; font-size: 14px; text-decoration: none; display: inline-flex; align-items: center; border-radius: 18px; }
+.invite-note { font-size: 13px; margin-top: 16px; }
+.link-btn { background: none; padding: 0; color: var(--brand); font-weight: 600; text-decoration: underline; font-size: inherit; }
+.invite-welcome { display: flex; gap: 12px; align-items: center; text-align: left; background: var(--bg, #f0f2f5); border-radius: 12px; padding: 12px; margin: 6px 0 14px; font-size: 14px; line-height: 1.4; }
+.invite-welcome.hidden { display: none; }
+.invite-welcome.invalid { color: var(--danger, #c62828); }
+
 /* Statuts masqués : section repliable en bas de l'onglet */
 .muted-toggle { display: block; width: 100%; text-align: left; padding: 14px 16px 8px; font-size: 13px; font-weight: 700; color: var(--muted, #667781); text-transform: uppercase; letter-spacing: .3px; }
 .row.status-muted { opacity: .6; }
