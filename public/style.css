@@ -131,6 +131,11 @@ input, textarea { font: inherit; color: inherit; }
 .menu button { display: block; width: 100%; text-align: left; padding: 10px 16px; }
 .menu button:hover { background: var(--bg); }
 .menu .danger { color: var(--danger); }
+.settings-list { display: flex; flex-direction: column; }
+.settings-list button { display: block; width: 100%; text-align: left; padding: 14px 12px; border-radius: 0; font-size: 15px; }
+.settings-list button:hover { background: var(--bg); }
+.settings-list button + button { border-top: 1px solid var(--line, #e5e5e5); }
+.settings-list .danger { color: var(--danger); }
 
 .avatar { border-radius: 50%; object-fit: cover; flex: none; display: grid; place-items: center; color: #fff; font-weight: 600; }
 .ring { padding: 2px; border-radius: 50%; border: 2.5px solid var(--accent); flex: none; }

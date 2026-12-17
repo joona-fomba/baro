@@ -20,7 +20,7 @@ Une version simplifiée de WhatsApp/Messenger, en application web.
 - **Chiffrement de bout en bout** des messages et des photos, privés et de groupe. Chaque navigateur crée sa propre paire de clés (ECDH P-256), et la clé privée ne quitte jamais le navigateur. Chaque message est chiffré en AES-256-GCM avec une clé à usage unique, elle-même chiffrée pour chaque appareil des participants. Le serveur ne stocke que des données illisibles, et les notifications push affichent seulement « 🔒 Nouveau message ». Un **code de sécurité** de 60 chiffres (bouton ⋮ ou ⋯ → « Vérifier le chiffrement ») permet de vérifier, en le comparant avec son contact, que personne ne s'est glissé entre vous. Le menu **🔒 Mes appareils** liste les navigateurs connectés et permet de déconnecter un appareil perdu.
 - **Anti-spam** : chaque action a un quota qui se recharge avec le temps. Messages : rafale de 15, puis 1 toutes les 2 s. Photos : 5 par minute. Demandes d'ami : 20 par heure. Groupes, statuts, signalements, recherches et appels ont aussi leur quota. Une demande d'ami refusée ne peut pas être renvoyée avant 24 h. Connexion : 10 mauvais mots de passe en 15 min par pseudo et par connexion. Inscriptions : 10 par heure par connexion. Un compte qui dépasse les limites 20 fois en une heure est **signalé automatiquement** à la modération. Pour tester avec beaucoup de comptes, assouplis les limites : `$env:ANTISPAM_SCALE="100"; npm.cmd start`. Derrière un hébergeur ou un proxy, mets `TRUST_PROXY=1` pour que les limites s'appliquent à la vraie adresse IP des visiteurs.
 - **Statuts** : texte sur fond coloré, photo, **vidéo** (60 s max, compressée si elle dépasse 16 Mo, avec bouton 🔊/🔇) ou **vocal 🎤** (enregistré au micro, 60 s max, sur fond coloré, à réécouter avant de publier) avec légende. On peut **répondre à un statut** : la réponse part en message privé chiffré, avec un aperçu du statut (le statut est en pause pendant qu'on écrit), ou **réagir d'un appui** ❤️ 😂 😮 😢 👏 🔥 (l'ami reçoit « a réagi ❤️ à ton statut », en message chiffré). Visibles **uniquement par les amis** (réglage **« Qui voit mes statuts »** : tous sauf les amis que tu coches, effet immédiat), supprimés automatiquement après **24 h**. Sur ton statut, **« Vu par »** ouvre la liste des amis qui l'ont vu, avec l'heure et leur réaction (mise à jour en direct). On peut **masquer les statuts d'un ami** (appui long, bouton 🔕 du lecteur ou fiche de l'ami) : ils passent dans « Masqués », en bas de l'onglet, sans que l'ami le sache.
-- **Appels vidéo** un à un via WebRTC (micro et caméra activables ou coupables). Compatible avec un serveur **TURN** pour les réseaux difficiles, avec un test intégré (menu ⋮ → « 📶 Tester les appels »).
+- **Appels vidéo** un à un via WebRTC (micro et caméra activables ou coupables). Compatible avec un serveur **TURN** pour les réseaux difficiles, avec un test intégré (menu ⋮ → ⚙️ Paramètres → « 📶 Tester les appels »).
 - **Appels vidéo de groupe** jusqu'à 8 personnes : bouton 📹 dans un groupe. Les autres membres reçoivent une sonnerie (et une notification push s'ils sont absents). Un bandeau « Rejoindre » s'affiche tant que l'appel dure, et des messages annoncent le début et la fin (avec la durée). Chaque participant est relié directement aux autres (« mesh ») : au-delà de 4 ou 5 personnes, l'appel demande une bonne connexion et un ordinateur récent.
 
 ## Lancer l'application
@@ -116,7 +116,7 @@ Le site fournit aussi ce que Google exige :
 
 Le téléphone a besoin du HTTPS pour la caméra, le chiffrement et les notifications. Baro le fournit tout seul sur ton Wi-Fi :
 
-1. Lance Baro avec `npm.cmd start`. Le terminal affiche une adresse `http://<ip>:3000/telephone` et un QR code. On les retrouve aussi dans le menu ⋮ → « 📱 Ouvrir sur mon téléphone ».
+1. Lance Baro avec `npm.cmd start`. Le terminal affiche une adresse `http://<ip>:3000/telephone` et un QR code. On les retrouve aussi dans le menu ⋮ → ⚙️ Paramètres → « 📱 Ouvrir sur mon téléphone ».
 2. Sur le téléphone, connecté au **même Wi-Fi**, scanne le QR code. La page explique comment installer le certificat « Baro » (une seule fois), le vérifie, puis ouvre Baro en `https://<ip>:3443`.
 3. **Pare-feu Windows** : au premier lancement, Windows demande si Node.js peut communiquer sur le réseau. Coche **réseaux publics et privés** si ton Wi-Fi est en « Public ». Tu peux aussi passer le Wi-Fi en « Privé » dans Paramètres → Réseau et Internet → Wi-Fi → (ton réseau) → Type de profil réseau.
 
@@ -132,7 +132,7 @@ Ce qu'il faut savoir :
 
 Un appel passe en direct d'un appareil à l'autre. Mais entre deux réseaux différents (4G ↔ Wi-Fi, réseau d'entreprise ou d'école), la connexion directe est souvent bloquée. Un serveur **TURN** relaie alors la vidéo. Sans TURN, ces appels échouent.
 
-Pour savoir où tu en es : menu ⋮ → **📶 Tester les appels**.
+Pour savoir où tu en es : menu ⋮ → ⚙️ Paramètres → **📶 Tester les appels**.
 
 Le serveur TURN doit avoir une **adresse IP publique** : ton ordinateur derrière ta box ne convient pas. Deux possibilités :
 

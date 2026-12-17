@@ -947,7 +947,7 @@ async function refresh() {
 // ---------- En-tête, menu et onglets ----------
 function renderMe() {
   $('#meBox').replaceChildren(zoomAvatar(avatar(state.me, 40), state.me.avatar, state.me.username + ' (moi)', () => [
-    h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); $('#changeAvatar').click(); } }, '📷 Changer ma photo'),
+    h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); changeMyAvatar(); } }, '📷 Changer ma photo'),
     h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); openAboutEditor(); } }, state.me.about ? '📝 Modifier ma phrase' : '📝 Ajouter une phrase'),
   ], state.me.about), h('div', { style: 'min-width:0' }, h('div', { class: 'name' }, state.me.username),
     h('button', { type: 'button', class: 'me-about' + (state.me.about ? '' : ' empty'), id: 'meAbout', title: 'Modifier ma petite phrase', onclick: openAboutEditor },
@@ -1310,8 +1310,22 @@ async function renderLockSettings() {
   ]);
 }
 $('#lockBtn').onclick = openLock;
-$('#testCallsBtn').onclick = () => testCalls();
-$('#phoneBtn').onclick = async () => {
+// ---- ⚙️ Paramètres : téléphone, appels, photo, déconnexion, suppression du compte ----
+function openSettings() {
+  modalRender = null;
+  const item = (id, label, action, cls = '') => h('button', {
+    type: 'button', id, class: cls,
+    onclick: () => { closeModal(); action(); },
+  }, label);
+  showModal('⚙️ Paramètres', [h('div', { class: 'settings-list' },
+    item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
+    item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
+    item('changeAvatar', '📷 Changer ma photo', changeMyAvatar),
+    item('logoutBtn', '🚪 Se déconnecter', logout),
+    item('deleteAccount', '🗑️ Supprimer mon compte', deleteMyAccount, 'danger'))]);
+}
+$('#settingsBtn').onclick = openSettings;
+async function openPhone() {
   modalRender = null;
   let info;
   try {
@@ -1334,8 +1348,8 @@ $('#phoneBtn').onclick = async () => {
     h('p', { class: 'note' }, 'Ou tape cette adresse dans le navigateur du téléphone : ', h('b', {}, info.helpUrl)),
     h('p', { class: 'note' }, "La page t'aide à installer le certificat de sécurité (une seule fois), puis ouvre Baro en HTTPS : " + info.appUrl),
   ]);
-};
-$('#changeAvatar').onclick = async () => {
+}
+async function changeMyAvatar() {
   const img = await pickImage();
   if (!img) return;
   try {
@@ -1346,7 +1360,7 @@ $('#changeAvatar').onclick = async () => {
   } catch (e) {
     toast(e.message);
   }
-};
+}
 // ---- Ma petite phrase sous mon nom (« Disponible », « Au travail »…) ----
 const ABOUT_MAX = 100;
 const ABOUT_IDEAS = ['Disponible', 'Occupé(e)', 'Au travail 💼', "À l'école 📚", 'En vacances 🌴', 'Au sport 🏃', 'Ne pas déranger 🔕', 'Batterie faible 🔋', 'Seulement les urgences ☎️'];
@@ -1417,8 +1431,7 @@ async function logout() {
   await emit('logout').catch(() => {});
   logoutLocal();
 }
-$('#logoutBtn').onclick = logout;
-$('#deleteAccount').onclick = async () => {
+async function deleteMyAccount() {
   if (!confirm('Supprimer définitivement ton compte, tes messages, tes statuts et tes amis ? Cette action est irréversible.')) return;
   try {
     await dropPushSubscription();
@@ -1430,7 +1443,7 @@ $('#deleteAccount').onclick = async () => {
   } catch (e) {
     toast(e.message);
   }
-};
+}
 
 // ---------- Fenêtre modale ----------
 let modalRender = null; // fonction de rendu à rappeler quand les données changent
