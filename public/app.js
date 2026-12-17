@@ -4275,6 +4275,7 @@ async function loadStatuses() {
   const { groups } = await emit('statuses:get');
   state.statusGroups = groups;
   renderStatuses();
+  refreshMyStoryViews();
 }
 
 function renderStatuses() {
@@ -4415,6 +4416,64 @@ function storyReplyForm(g, item) {
   return form;
 }
 
+// ---- Qui a vu mon statut : liste des amis avec l'heure de la vue ----
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+function viewedAt(t) {
+  if (!t) return 'Vu plus tôt';
+  const day = sameDay(t, Date.now()) ? "Aujourd'hui" : sameDay(t, Date.now() - 864e5) ? 'Hier' : dayLabel(t);
+  return `${day} à ${hhmm(t)}`;
+}
+function storyViewsButton(item) {
+  const n = item.views || 0;
+  const b = h('button', { type: 'button', class: 'story-views', id: 'storyViews' },
+    n ? `👁 Vu par ${plural(n, 'ami')}  ˄` : "👁 Personne ne l'a encore vu");
+  b.disabled = !n;
+  b.onclick = openViewers;
+  return b;
+}
+// Le statut affiché, relu dans les données à jour (elles changent quand un ami le regarde)
+function currentMyStory() {
+  const g = state.statusGroups.find((x) => x.user.id === state.me.id);
+  return g?.items.find((i) => i.id === story.itemId) || null;
+}
+function viewersList(item) {
+  const list = item.viewers || [];
+  return h('div', { class: 'viewers-list' }, ...list.map((v) => h('div', { class: 'row' },
+    avatar(v.user, 40),
+    h('div', { class: 'body' }, h('div', { class: 'name' }, v.user.username), h('div', { class: 'preview' }, viewedAt(v.at))))));
+}
+function openViewers() {
+  const item = currentMyStory();
+  if (!item?.views) return;
+  pauseStory();
+  const title = h('div', { class: 'viewers-title' }, `👁 Vu par ${plural(item.views, 'ami')}`);
+  const close = h('button', { type: 'button', class: 'icon-btn', title: 'Fermer', onclick: () => closeViewers() }, '✕');
+  const sheet = h('div', { class: 'viewers-sheet', role: 'dialog', 'aria-label': 'Vu par' },
+    h('div', { class: 'viewers-head' }, title, close), viewersList(item));
+  const back = h('div', { class: 'story-viewers', id: 'storyViewers' }, sheet);
+  back.onclick = (e) => { if (e.target === back) closeViewers(); };
+  $('#statusViewer').append(back);
+}
+function closeViewers(resume = true) {
+  const el = $('#storyViewers');
+  if (!el) return;
+  el.remove();
+  if (resume) resumeStory();
+}
+// Un ami vient de voir le statut : on met à jour le compteur et la liste ouverte
+function refreshMyStoryViews() {
+  if (!story.itemId || story.userId !== state.me.id) return;
+  const item = currentMyStory();
+  if (!item) return;
+  const b = $('#storyViews');
+  if (b) b.replaceWith(storyViewsButton(item));
+  const el = $('#storyViewers');
+  if (el) {
+    el.querySelector('.viewers-title').textContent = `👁 Vu par ${plural(item.views, 'ami')}`;
+    el.querySelector('.viewers-list').replaceWith(viewersList(item));
+  }
+}
+
 function showStoryItem() {
   const g = state.statusGroups.find((x) => x.user.id === story.userId);
   if (!g || !g.items[story.index]) return closeStory();
@@ -4457,7 +4516,9 @@ function showStoryItem() {
       : h('div', { class: 'text' }, item.text));
   }
   renderStorySound();
-  if (isMine) $('#storyFooter').textContent = `👁 Vu par ${item.views} ami(s)`;
+  story.itemId = item.id;
+  closeViewers(false);
+  if (isMine) $('#storyFooter').replaceChildren(storyViewsButton(item));
   else $('#storyFooter').replaceChildren(storyReplyForm(g, item));
 
   if (!isMine && !item.seen) {
@@ -4517,7 +4578,9 @@ function prevStory() {
 function closeStory() {
   cancelAnimationFrame(story.raf);
   stopStoryVideo();
+  closeViewers(false);
   story.paused = false;
+  story.itemId = null;
   $('#storyContent').replaceChildren();
   $('#storyFooter').replaceChildren();
   renderStorySound();

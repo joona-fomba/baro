@@ -1553,6 +1553,16 @@ io.on('connection', (socket) => {
   });
 
   // --- Statuts (visibles 24 h par les amis uniquement) ---
+  // Qui a vu mon statut, et quand (le plus récent d'abord) : envoyé seulement à l'auteur
+  function statusViewers(s) {
+    const viewers = s.views
+      .map((id) => userById(id))
+      .filter(Boolean)
+      .map((u) => ({ user: publicUser(u), at: s.viewAt?.[u.id] || null }))
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
+    return { views: viewers.length, viewers };
+  }
+
   on('statuses:get', () => {
     purgeStatuses();
     const groups = [uid, ...friendIds(uid)]
@@ -1572,7 +1582,7 @@ io.on('connection', (socket) => {
             bg: s.bg,
             at: s.at,
             seen: s.author === uid || s.views.includes(uid),
-            views: s.author === uid ? s.views.length : undefined,
+            ...(s.author === uid ? statusViewers(s) : {}),
           })),
       }))
       .filter((g) => g.items.length);
@@ -1621,6 +1631,8 @@ io.on('connection', (socket) => {
     if (!s || !areFriends(uid, s.author)) throw new Error('Statut introuvable');
     if (!s.views.includes(uid)) {
       s.views.push(uid);
+      s.viewAt = s.viewAt || {};
+      s.viewAt[uid] = Date.now();
       save();
       toUsers(s.author).emit('status:changed');
     }
@@ -1864,6 +1876,10 @@ io.on('connection', (socket) => {
       if (m.readTimes?.[uid]) delete m.readTimes[uid]; // quand il a lu les messages de groupe
     });
     db.statuses = db.statuses.filter((s) => s.author !== uid);
+    db.statuses.forEach((s) => { // ses vues sur les statuts des autres
+      s.views = s.views.filter((i) => i !== uid);
+      if (s.viewAt?.[uid]) delete s.viewAt[uid];
+    });
     for (const [t, id] of Object.entries(db.sessions)) if (id === uid) delete db.sessions[t];
     db.blocks = db.blocks.filter((x) => x.by !== uid && x.user !== uid);
     db.declines = db.declines.filter((d) => d.from !== uid && d.to !== uid);
