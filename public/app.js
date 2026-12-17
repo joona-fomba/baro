@@ -315,8 +315,11 @@ function cleanStatusReply(s) {
   if (!s || typeof s !== 'object' || !STATUS_KINDS.includes(s.k)) return null;
   const th = typeof s.th === 'string' && s.th.length <= 16000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s.th) ? s.th : null;
   const bg = typeof s.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.bg) ? s.bg : null;
-  return { id: String(s.id || '').slice(0, 64), k: s.k, t: String(s.t || '').slice(0, 120), th, bg };
+  return { id: String(s.id || '').slice(0, 64), k: s.k, t: String(s.t || '').slice(0, 120), th, bg, ...(s.r === 1 ? { r: 1 } : {}) };
 }
+// Réaction rapide à un statut : le message ne contient que l'emoji, avec sr.r = 1
+const STATUS_REACTIONS = ['❤️', '😂', '😮', '😢', '👏', '🔥'];
+const statusReaction = (p) => (p?.statusReply?.r && STATUS_REACTIONS.includes(p.text) ? p.text : null);
 
 // Position partagée ({ lat, lon, acc } en degrés et mètres), vérifiée avant affichage
 function cleanLoc(l) {
@@ -1602,11 +1605,12 @@ function previewOf(c) {
   const p = plain(m);
   if (p.pending) return prefix + '🔒 …';
   if (p.error) return prefix + '🔒 Message chiffré';
+  if (statusReaction(p) && m.from === state.me.id) return `Tu as réagi ${p.text} à son statut`;
   return prefix + plainLabel(p);
 }
 // Texte court pour un message déchiffré (aperçu, notification)
 const EXPIRED_LABEL = { photo: '📷 Photo expirée', video: '🎬 Vidéo expirée', voice: '🎤 Message vocal expiré', file: '📄 Document expiré' };
-const plainLabel = (p) => p.text
+const plainLabel = (p) => (statusReaction(p) ? `a réagi ${p.text} à ton statut` : p.text)
   || (p.poll ? `📊 ${p.poll.q}` : p.loc ? (p.live ? '📍 Position en direct' : '📍 Position') : p.expired ? EXPIRED_LABEL[p.expired] : p.voice ? `🎤 Message vocal (${fmtDuration(p.voice.d)})` : p.video ? `🎬 Vidéo (${fmtDuration(p.video.d)})` : p.file ? `📄 ${p.file.n}` : '📷 Photo');
 
 // Une ligne de la liste des discussions ; appui long ou clic droit : archiver, mettre en sourdine
@@ -1821,7 +1825,9 @@ function renderMessages(scroll = true) {
         p.file ? fileBubble(p.file) : null,
         p.poll ? pollBubble(m, p.poll) : null,
         p.expired ? h('div', { class: 'expired', title: 'Les fichiers sont effacés du serveur après un certain temps' }, EXPIRED_LABEL[p.expired]) : null,
-        p.text ? richText(c, p.text) : null,
+        statusReaction(p) && !isGroup(c)
+          ? h('div', { class: 'sreact' }, mine ? 'Tu as réagi ' : 'A réagi ', h('span', { class: 'sreact-emoji' }, p.text), mine ? ' à son statut' : ' à ton statut')
+          : p.text ? richText(c, p.text) : null,
         h('div', { class: 'meta' }, isPinned(m.id) ? h('span', { class: 'pin-mark', title: 'Message épinglé' }, '📌 ') : null,
           isStarred(m.id) ? h('span', { class: 'star-mark', title: 'Dans tes favoris' }, '⭐ ') : null,
           m.expiresAt ? h('span', { class: 'eph-mark', title: 'Message éphémère : disparaît le ' + new Date(m.expiresAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }, '⏱️ ') : null,
@@ -4374,6 +4380,55 @@ function statusThumb(src) {
     img.src = src;
   });
 }
+// Aperçu du statut joint à une réponse ou une réaction
+async function statusRef(item) {
+  return {
+    id: item.id,
+    k: item.video ? 'video' : item.audio ? 'voice' : item.image ? 'photo' : 'text',
+    t: (item.text || '').slice(0, 120),
+    th: await statusThumb(item.video ? item.poster : item.image),
+    bg: item.image || item.video ? null : item.bg,
+  };
+}
+
+// Réactions rapides ❤️ 😂 … : enregistrée sur le statut + petit message chiffré « a réagi ❤️ à ton statut »
+function storyReactions(g, item) {
+  const bar = h('div', { class: 'story-reacts', id: 'storyReacts' });
+  const paint = () => bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.e === item.myReaction));
+  let busy = false;
+  for (const e of STATUS_REACTIONS) {
+    const b = h('button', { type: 'button', 'data-e': e, title: 'Réagir ' + e, 'aria-label': 'Réagir ' + e }, e);
+    b.onclick = async () => {
+      if (busy) return;
+      b.classList.remove('pop');
+      void b.offsetWidth; // relance l'animation
+      b.classList.add('pop');
+      if (item.myReaction === e) return toast('Réaction déjà envoyée');
+      const c = friend(g.user.id);
+      if (!c) return toast("Vous n'êtes plus amis : impossible de réagir");
+      busy = true;
+      try {
+        const res = await emit('status:react', { id: item.id, emoji: e });
+        item.myReaction = e;
+        item.seen = true;
+        paint();
+        if (!res?.same) {
+          const m = await sendEncrypted(c, e, null, null, null, false, { ...(await statusRef(item)), r: 1 });
+          onMessage(m);
+        }
+        toast(`Réaction ${e} envoyée à ${g.user.username}`);
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        busy = false;
+      }
+    };
+    bar.append(b);
+  }
+  paint();
+  return bar;
+}
+
 function storyReplyForm(g, item) {
   const input = h('input', { type: 'text', id: 'storyReplyInput', maxlength: '2000', placeholder: 'Répondre…', autocomplete: 'off', enterkeyhint: 'send' });
   const send = h('button', { type: 'submit', class: 'story-reply-send', title: 'Envoyer', 'aria-label': 'Envoyer la réponse' }, '➤');
@@ -4393,14 +4448,7 @@ function storyReplyForm(g, item) {
     send.disabled = true;
     input.disabled = true;
     try {
-      const sr = {
-        id: item.id,
-        k: item.video ? 'video' : item.audio ? 'voice' : item.image ? 'photo' : 'text',
-        t: (item.text || '').slice(0, 120),
-        th: await statusThumb(item.video ? item.poster : item.image),
-        bg: item.image || item.video ? null : item.bg,
-      };
-      const m = await sendEncrypted(c, text, null, null, null, false, sr);
+      const m = await sendEncrypted(c, text, null, null, null, false, await statusRef(item));
       onMessage(m);
       input.value = '';
       toast('Réponse envoyée à ' + g.user.username);
@@ -4440,7 +4488,8 @@ function viewersList(item) {
   const list = item.viewers || [];
   return h('div', { class: 'viewers-list' }, ...list.map((v) => h('div', { class: 'row' },
     avatar(v.user, 40),
-    h('div', { class: 'body' }, h('div', { class: 'name' }, v.user.username), h('div', { class: 'preview' }, viewedAt(v.at))))));
+    h('div', { class: 'body' }, h('div', { class: 'name' }, v.user.username), h('div', { class: 'preview' }, viewedAt(v.at))),
+    STATUS_REACTIONS.includes(v.r) ? h('span', { class: 'viewer-react', title: 'A réagi ' + v.r }, v.r) : null)));
 }
 function openViewers() {
   const item = currentMyStory();
@@ -4519,7 +4568,7 @@ function showStoryItem() {
   story.itemId = item.id;
   closeViewers(false);
   if (isMine) $('#storyFooter').replaceChildren(storyViewsButton(item));
-  else $('#storyFooter').replaceChildren(storyReplyForm(g, item));
+  else $('#storyFooter').replaceChildren(storyReactions(g, item), storyReplyForm(g, item));
 
   if (!isMine && !item.seen) {
     item.seen = true;

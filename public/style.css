@@ -270,6 +270,17 @@ div.squote-thumb.voice { font-size: 20px; }
 .story-reply input:focus { border-color: #fff; background: rgba(0,0,0,.45); }
 .story-reply-send { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #fff; color: var(--brand-dark, #4527a0); font-size: 18px; }
 .story-reply-send:disabled { opacity: .5; }
+/* Réactions rapides sous le statut d'un ami */
+.story-reacts { display: flex; justify-content: center; gap: 6px; margin: 0 auto 10px; max-width: 640px; flex-wrap: wrap; }
+.story-reacts button { width: 44px; height: 44px; border-radius: 50%; font-size: 24px; line-height: 1; background: rgba(0,0,0,.25); border: 2px solid transparent; transition: transform .15s; }
+.story-reacts button.on { border-color: #fff; background: rgba(255,255,255,.25); }
+.story-reacts button.pop { animation: react-pop .35s ease-out; }
+@keyframes react-pop { 40% { transform: scale(1.45); } }
+@media (prefers-reduced-motion: reduce) { .story-reacts button.pop { animation: none; } }
+.viewer-react { font-size: 22px; margin-left: auto; padding: 0 8px; }
+.sreact { font-style: italic; }
+.sreact-emoji { font-style: normal; font-size: 22px; vertical-align: middle; }
+
 /* « Vu par » sur mes statuts : bouton + liste des amis qui l'ont vu */
 .story-views { background: rgba(0,0,0,.3); color: #fff; padding: 10px 18px; border-radius: 22px; font-size: 15px; font-weight: 600; }
 .story-views:disabled { background: transparent; opacity: .85; cursor: default; }

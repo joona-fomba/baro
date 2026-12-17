@@ -134,15 +134,25 @@ const login = async (token) => {
   await assert(await bl.ev(`!$('#storyViewers')`), 'fermer le statut ferme aussi la liste');
 
   // Base : l'heure de chaque vue est enregistrée
-  await sleep(600);
-  const st = readDb().statuses.find((s) => s.id === sid);
-  await assert(st.viewAt && st.viewAt[b.user.id] >= t0 && st.viewAt[c.user.id] >= st.viewAt[b.user.id], 'heure des vues enregistrée');
+  // (la sauvegarde peut être retardée d'1 s si le fichier est lu au même moment, sous Windows)
+  let st;
+  for (let i = 0; i < 25; i++) {
+    await sleep(200);
+    try { st = readDb().statuses.find((s) => s.id === sid); } catch { continue; }
+    if (st?.viewAt?.[c.user.id]) break;
+  }
+  await assert(st.viewAt &&st.viewAt[b.user.id] >= t0 && st.viewAt[c.user.id] >= st.viewAt[b.user.id], 'heure des vues enregistrée');
   await assert(await bl.ev(`viewedAt(null) === 'Vu plus tôt'`), 'ancienne vue sans heure : « Vu plus tôt »');
 
   // Un compte supprimé disparaît de la liste
   await call(sc, 'account:delete', {});
   await assert(await waitFor(bl, `state.statusGroups.find((g) => g.user.id === state.me.id).items[0].views === 1`), 'compte supprimé : retiré des vues');
-  const st2 = readDb().statuses.find((s) => s.id === sid);
+  let st2;
+  for (let i = 0; i < 25; i++) {
+    await sleep(200);
+    try { st2 = readDb().statuses.find((s) => s.id === sid); } catch { continue; }
+    if (!st2.views.includes(c.user.id)) break;
+  }
   await assert(!st2.views.includes(c.user.id) && !st2.viewAt[c.user.id], 'compte supprimé : effacé de la base');
 
   for (const s of [sa, sb, sc]) s.close();

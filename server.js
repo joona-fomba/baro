@@ -43,6 +43,7 @@ const MAX_IMAGE = 3 * 1024 * 1024; // 3 Mo
 const MAX_VIDEO = 16 * 1024 * 1024; // 16 Mo (l'appli compresse les vidéos plus lourdes avant l'envoi)
 const MAX_FILE = 16 * 1024 * 1024; // documents : 16 Mo
 const STATUS_COLORS = ['#4a5fd8', '#6a1b9a', '#c62828', '#ef6c00', '#2e7d32', '#1565c0', '#37474f'];
+const STATUS_REACTIONS = ['❤️', '😂', '😮', '😢', '👏', '🔥']; // mêmes emojis que dans l'appli
 
 // ---------- Stockage ----------
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -1558,7 +1559,7 @@ io.on('connection', (socket) => {
     const viewers = s.views
       .map((id) => userById(id))
       .filter(Boolean)
-      .map((u) => ({ user: publicUser(u), at: s.viewAt?.[u.id] || null }))
+      .map((u) => ({ user: publicUser(u), at: s.viewAt?.[u.id] || null, r: s.reactions?.[u.id] || null }))
       .sort((a, b) => (b.at || 0) - (a.at || 0));
     return { views: viewers.length, viewers };
   }
@@ -1582,7 +1583,7 @@ io.on('connection', (socket) => {
             bg: s.bg,
             at: s.at,
             seen: s.author === uid || s.views.includes(uid),
-            ...(s.author === uid ? statusViewers(s) : {}),
+            ...(s.author === uid ? statusViewers(s) : { myReaction: s.reactions?.[uid] || null }),
           })),
       }))
       .filter((g) => g.items.length);
@@ -1636,6 +1637,25 @@ io.on('connection', (socket) => {
       save();
       toUsers(s.author).emit('status:changed');
     }
+  });
+
+  // Réaction rapide (une seule par ami, remplaçable). Le message privé qui l'annonce part chiffré à côté.
+  on('status:react', ({ id, emoji }) => {
+    if (!STATUS_REACTIONS.includes(emoji)) throw new Error('Réaction inconnue');
+    const s = db.statuses.find((x) => x.id === id);
+    if (!s || s.author === uid || !areFriends(uid, s.author)) throw new Error('Statut introuvable');
+    limit('react');
+    s.reactions = s.reactions || {};
+    if (s.reactions[uid] === emoji) return { same: true };
+    s.reactions[uid] = emoji;
+    if (!s.views.includes(uid)) { // réagir, c'est forcément l'avoir vu
+      s.views.push(uid);
+      s.viewAt = s.viewAt || {};
+      s.viewAt[uid] = Date.now();
+    }
+    save();
+    toUsers(s.author).emit('status:changed');
+    return {};
   });
 
   on('status:delete', ({ id }) => {
@@ -1879,6 +1899,7 @@ io.on('connection', (socket) => {
     db.statuses.forEach((s) => { // ses vues sur les statuts des autres
       s.views = s.views.filter((i) => i !== uid);
       if (s.viewAt?.[uid]) delete s.viewAt[uid];
+      if (s.reactions?.[uid]) delete s.reactions[uid];
     });
     for (const [t, id] of Object.entries(db.sessions)) if (id === uid) delete db.sessions[t];
     db.blocks = db.blocks.filter((x) => x.by !== uid && x.user !== uid);
