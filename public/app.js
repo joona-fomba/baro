@@ -760,6 +760,42 @@ function showApp() {
   $('#app').classList.remove('hidden');
 }
 
+// ---------- 📵 Bandeau « Pas de connexion » ----------
+// Gris tant que le réseau (ou le serveur) est injoignable, vert « Connexion rétablie » 2 s au retour.
+// Une coupure de moins d'une seconde ne l'affiche pas (pas de clignotement).
+let netDownSince = 0;
+let netTimer = null;
+function renderNetBanner() {
+  const bar = $('#netBanner');
+  const hide = () => { bar.className = 'net-banner hidden'; document.body.classList.remove('net-down'); };
+  clearTimeout(netTimer);
+  const inApp = !!state.me && !$('#app').classList.contains('hidden');
+  if (!inApp) { netDownSince = 0; return hide(); } // écran de connexion : il a déjà sa roue
+  const offline = navigator.onLine === false;
+  if (offline || !socket?.connected) {
+    if (!netDownSince) netDownSince = Date.now();
+    const wait = 1000 - (Date.now() - netDownSince);
+    if (wait > 0 && !bar.classList.contains('down')) { netTimer = setTimeout(renderNetBanner, wait); return; }
+    const n = loadOutbox().filter((o) => !o.failed).length;
+    bar.className = 'net-banner down';
+    bar.replaceChildren(h('span', {}, (offline ? '📵 Pas de connexion internet' : '📵 Connexion perdue · reconnexion…')
+      + (n ? ` · ${n} en attente 🕓` : '')));
+    bar.title = n ? `${n} message${n > 1 ? 's' : ''} partira${n > 1 ? 'ont' : ''} tout seul${n > 1 ? 's' : ''} au retour du réseau` : 'Les messages envoyés partiront tout seuls au retour du réseau';
+    document.body.classList.add('net-down');
+    return;
+  }
+  netDownSince = 0;
+  if (bar.classList.contains('down')) {
+    bar.className = 'net-banner up';
+    bar.replaceChildren(h('span', {}, '✅ Connexion rétablie'));
+    bar.title = '';
+  }
+  if (bar.classList.contains('up')) netTimer = setTimeout(hide, 2000);
+  else hide();
+}
+window.addEventListener('online', renderNetBanner);
+window.addEventListener('offline', renderNetBanner);
+
 function logoutLocal() {
   if (gc.groupId) leaveGroupCall(true);
   if (call.peerId) endCall(true);
@@ -782,6 +818,7 @@ function logoutLocal() {
   unlock();
   Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, starred: {} });
   showAuth();
+  renderNetBanner(); // déconnecté du compte : plus de bandeau
 }
 
 // ---------- Socket ----------
@@ -796,6 +833,7 @@ function connect() {
     try {
       await refresh();
       showApp();
+      renderNetBanner(); // ✅ Connexion rétablie
       syncPush();
       resumeLiveShares();
       if (pendingUrl) {
@@ -806,6 +844,7 @@ function connect() {
       flushOutbox(); // 📶 les messages écrits sans réseau partent maintenant
     } catch (e) {
       showApp(); // ne jamais rester bloqué sur la roue
+      renderNetBanner();
       toast(e.message);
     }
   });
@@ -814,7 +853,7 @@ function connect() {
     if (reason === 'io server disconnect') {
       logoutLocal();
       toast('Tu as été déconnecté');
-    } else toast('Connexion perdue, reconnexion…');
+    } else renderNetBanner(); // 📵 bandeau en haut (au lieu d'un message qui disparaît)
   });
 
   socket.on('friends:changed', () => refresh().catch(() => {}));
@@ -1836,6 +1875,7 @@ function clearOutbox() {
 }
 function outboxChanged(key) {
   saveOutbox();
+  if (document.body.classList.contains('net-down')) renderNetBanner(); // « · 2 en attente 🕓 »
   if (state.active?.key === key) renderMessages(false);
   renderChats();
 }
@@ -1859,8 +1899,10 @@ async function sendOrQueue(c, content, reply, what = 'ton message partira tout s
     if (why) toast(`🕓 ${why} : ${what} dès que le réseau revient`);
     else $('#toast').classList.add('hidden');
   };
-  if (!socket?.connected || outboxFor(c.key).some((o) => !o.failed)) {
-    await queue(socket?.connected ? null : 'Pas de connexion'); // connecté : il part juste après les précédents
+  // Le téléphone sait tout de suite qu'il n'a plus de réseau (navigator.onLine) : inutile d'attendre 15 s
+  const offline = !socket?.connected || navigator.onLine === false;
+  if (offline || outboxFor(c.key).some((o) => !o.failed)) {
+    await queue(offline ? 'Pas de connexion' : null); // connecté : il part juste après les précédents
     flushOutbox();
     return;
   }

@@ -685,6 +685,13 @@ body.locked #callOverlay, body.locked #groupCall { z-index: 58; }
 /* Écran « Connexion… » au démarrage (roue + texte) */
 .connecting { position: fixed; inset: 0; z-index: 50; background: var(--bg, #f0f2f5); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; text-align: center; }
 .connecting.hidden { display: none; }
+/* 📵 Bandeau « Pas de connexion » : l'appli descend d'autant pour ne rien cacher */
+.net-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 45; height: 30px; padding: 0 12px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
+.net-banner span { overflow: hidden; text-overflow: ellipsis; }
+.net-banner.down { background: #5f6368; }
+.net-banner.up { background: #1e8e3e; }
+.net-banner.hidden { display: none; }
+body.net-down .app { padding-top: 30px; }
 .spinner { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(128,128,128,.22); border-top-color: var(--brand, #4a5fd8); animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .connecting-text { margin: 0; font-size: 18px; font-weight: 700; color: var(--muted, #667781); }
