@@ -721,7 +721,7 @@ function logoutLocal() {
   closeChat();
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
-  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], muted: {}, archived: {}, starred: {} });
+  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], muted: {}, archived: {}, starred: {} });
   showAuth();
 }
 
@@ -832,6 +832,7 @@ async function refresh() {
   renderMe();
   renderChats();
   renderFriends();
+  if (state.statusGroups) renderStatuses(); // « Qui voit mes statuts » dépend de la liste d'amis
   if (searchInput.value.trim()) runSearch();
   if (state.active) {
     renderChatHead();
@@ -1281,8 +1282,8 @@ $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') clos
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal(); });
 
 // Liste d'amis à cocher
-function friendPicker(friends) {
-  const items = [...friends].sort(byName).map((f) => ({ f, box: h('input', { type: 'checkbox' }) }));
+function friendPicker(friends, checked = []) {
+  const items = [...friends].sort(byName).map((f) => ({ f, box: h('input', { type: 'checkbox', checked: checked.includes(f.id) }) }));
   const nodes = items.map(({ f, box }) => h('label', { class: 'row' }, box, avatar(f, 36), h('div', { class: 'body' }, h('div', { class: 'name' }, f.username))));
   return { nodes, selected: () => items.filter((i) => i.box.checked).map((i) => i.f.id) };
 }
@@ -4278,8 +4279,9 @@ function renderFriends() {
 
 // ---------- Statuts ----------
 async function loadStatuses() {
-  const { groups } = await emit('statuses:get');
+  const { groups, hidden } = await emit('statuses:get');
   state.statusGroups = groups;
+  state.statusHidden = hidden || [];
   renderStatuses();
   refreshMyStoryViews();
 }
@@ -4301,11 +4303,55 @@ function renderStatuses() {
         h('div', { class: 'name' }, 'Mon statut'),
         h('div', { class: 'preview' }, mine ? `${mine.items.length} statut(s) · ${ago(mine.items[mine.items.length - 1].at)}` : 'Partage un texte, une photo ou une vidéo pendant 24 h')),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'small-btn', onclick: openComposer }, '+ Nouveau'))),
+    h('button', { type: 'button', class: 'status-privacy', id: 'statusPrivacy', onclick: openStatusPrivacy },
+      '🔒 Qui voit mes statuts : ', h('b', {}, statusPrivacyLabel()), ' ›'),
   ];
   if (unseen.length) nodes.push(h('h3', {}, 'Récents'), ...unseen.map(statusRow));
   if (seen.length) nodes.push(h('h3', {}, 'Déjà vus'), ...seen.map(statusRow));
   if (!others.length) nodes.push(h('p', { class: 'placeholder' }, 'Les statuts de tes amis apparaîtront ici.'));
   $('#tab-status').replaceChildren(...nodes);
+}
+
+// ---- Qui voit mes statuts : tous mes amis, sauf ceux que je coche ----
+// (seuls les amis actuels comptent : un ancien ami ne voit déjà plus rien)
+const statusHiddenFriends = () => state.friends.filter((f) => (state.statusHidden || []).includes(f.id));
+function statusPrivacyLabel() {
+  const n = statusHiddenFriends().length;
+  return n ? `tous sauf ${n} ami${n > 1 ? 's' : ''}` : 'tous mes amis';
+}
+function openStatusPrivacy() {
+  if (!state.friends.length) return toast("Tu n'as pas encore d'amis : personne ne voit tes statuts");
+  modalRender = null;
+  const picker = friendPicker(state.friends, state.statusHidden || []);
+  const count = h('p', { class: 'privacy-count' });
+  const paint = () => {
+    const n = picker.selected().length;
+    count.textContent = n ? `🚫 ${n} ami${n > 1 ? 's' : ''} ne ${n > 1 ? 'verront' : 'verra'} pas tes statuts` : '✅ Tous tes amis voient tes statuts';
+  };
+  picker.nodes.forEach((n) => n.querySelector('input').addEventListener('change', paint));
+  paint();
+  const saveBtn = h('button', { type: 'button', class: 'primary' }, 'Enregistrer');
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      // On garde aussi les exclus qui ne sont plus amis (s'ils redeviennent amis, ils restent exclus)
+      const others = (state.statusHidden || []).filter((id) => !state.friends.some((f) => f.id === id));
+      const { hidden } = await emit('status:privacy', { hidden: [...others, ...picker.selected()] });
+      state.statusHidden = hidden;
+      closeModal();
+      renderStatuses();
+      const n = statusHiddenFriends().length;
+      toast(n ? `Enregistré : ${n} ami${n > 1 ? 's' : ''} ne ${n > 1 ? 'verront' : 'verra'} pas tes statuts` : 'Enregistré : tous tes amis voient tes statuts');
+    } catch (e) {
+      toast(e.message);
+      saveBtn.disabled = false;
+    }
+  };
+  showModal('Qui voit mes statuts', [
+    h('p', { class: 'muted' }, 'Tous tes amis voient tes statuts, sauf ceux que tu coches ici. Le changement compte tout de suite, même pour les statuts déjà publiés.'),
+    count,
+    ...picker.nodes,
+  ], [h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'Annuler'), saveBtn]);
 }
 
 // Lecteur de statuts

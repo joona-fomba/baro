@@ -141,7 +141,7 @@ const login = async (token) => {
     try { st = readDb().statuses.find((s) => s.id === sid); } catch { continue; }
     if (st?.viewAt?.[c.user.id]) break;
   }
-  await assert(st.viewAt &&st.viewAt[b.user.id] >= t0 && st.viewAt[c.user.id] >= st.viewAt[b.user.id], 'heure des vues enregistrée');
+  await assert(st.viewAt &&st.viewAt[b.user.id] >= t0 - 1000 /* horloges Windows : quelques ms d'écart */ && st.viewAt[c.user.id] >= st.viewAt[b.user.id], 'heure des vues enregistrée ' + JSON.stringify({ t0, b: st.viewAt?.[b.user.id], c: st.viewAt?.[c.user.id] }));
   await assert(await bl.ev(`viewedAt(null) === 'Vu plus tôt'`), 'ancienne vue sans heure : « Vu plus tôt »');
 
   // Un compte supprimé disparaît de la liste

@@ -270,6 +270,11 @@ div.squote-thumb.voice { font-size: 20px; }
 .story-reply input:focus { border-color: #fff; background: rgba(0,0,0,.45); }
 .story-reply-send { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #fff; color: var(--brand-dark, #4527a0); font-size: 18px; }
 .story-reply-send:disabled { opacity: .5; }
+/* « Qui voit mes statuts » (onglet Statuts) */
+.status-privacy { display: block; width: calc(100% - 24px); margin: 2px 12px 8px; padding: 10px 14px; text-align: left; border-radius: 10px; background: var(--bg, #f0f2f5); color: var(--muted, #667781); font-size: 14px; }
+.status-privacy b { color: var(--text, #111); }
+.privacy-count { font-weight: 600; margin: 6px 0 10px; }
+
 /* Réactions rapides sous le statut d'un ami */
 .story-reacts { display: flex; justify-content: center; gap: 6px; margin: 0 auto 10px; max-width: 640px; flex-wrap: wrap; }
 .story-reacts button { width: 44px; height: 44px; border-radius: 50%; font-size: 24px; line-height: 1; background: rgba(0,0,0,.25); border: 2px solid transparent; transition: transform .15s; }

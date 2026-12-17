@@ -195,6 +195,8 @@ const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar ||
 const findFriendship = (a, b) =>
   db.friendships.find((f) => (f.from === a && f.to === b) || (f.from === b && f.to === a));
 const areFriends = (a, b) => findFriendship(a, b)?.status === 'accepted';
+// Statuts : visibles par les amis, sauf ceux que l'auteur a exclus (« tous sauf… »)
+const canSeeStatus = (viewer, author) => areFriends(viewer, author) && !userById(author)?.statusHide?.includes(viewer);
 const friendIds = (uid) =>
   db.friendships
     .filter((f) => f.status === 'accepted' && (f.from === uid || f.to === uid))
@@ -1566,7 +1568,7 @@ io.on('connection', (socket) => {
 
   on('statuses:get', () => {
     purgeStatuses();
-    const groups = [uid, ...friendIds(uid)]
+    const groups = [uid, ...friendIds(uid).filter((id) => canSeeStatus(uid, id))]
       .map((id) => ({
         user: publicUser(userById(id)),
         items: db.statuses
@@ -1587,7 +1589,21 @@ io.on('connection', (socket) => {
           })),
       }))
       .filter((g) => g.items.length);
-    return { groups };
+    return { groups, hidden: userById(uid).statusHide || [] };
+  });
+
+  // Qui ne voit pas mes statuts (s'applique tout de suite, aussi aux statuts déjà publiés)
+  on('status:privacy', ({ hidden }) => {
+    if (!Array.isArray(hidden) || hidden.length > 5000) throw new Error('Liste invalide');
+    const me = userById(uid);
+    const before = me.statusHide || [];
+    const next = [...new Set(hidden.map(String))].filter((id) => id !== uid && userById(id));
+    me.statusHide = next;
+    save();
+    // Ceux dont l'accès change rechargent la liste des statuts
+    const changed = [...new Set([...before, ...next])].filter((id) => before.includes(id) !== next.includes(id));
+    toUsers(uid, ...changed).emit('status:changed');
+    return { hidden: next };
   });
 
   on('status:post', ({ text, image, bg, video, poster, audio, d }) => {
@@ -1629,7 +1645,7 @@ io.on('connection', (socket) => {
 
   on('status:view', ({ id }) => {
     const s = db.statuses.find((x) => x.id === id);
-    if (!s || !areFriends(uid, s.author)) throw new Error('Statut introuvable');
+    if (!s || !canSeeStatus(uid, s.author)) throw new Error('Statut introuvable');
     if (!s.views.includes(uid)) {
       s.views.push(uid);
       s.viewAt = s.viewAt || {};
@@ -1643,7 +1659,7 @@ io.on('connection', (socket) => {
   on('status:react', ({ id, emoji }) => {
     if (!STATUS_REACTIONS.includes(emoji)) throw new Error('Réaction inconnue');
     const s = db.statuses.find((x) => x.id === id);
-    if (!s || s.author === uid || !areFriends(uid, s.author)) throw new Error('Statut introuvable');
+    if (!s || s.author === uid || !canSeeStatus(uid, s.author)) throw new Error('Statut introuvable');
     limit('react');
     s.reactions = s.reactions || {};
     if (s.reactions[uid] === emoji) return { same: true };
@@ -1901,6 +1917,7 @@ io.on('connection', (socket) => {
       if (s.viewAt?.[uid]) delete s.viewAt[uid];
       if (s.reactions?.[uid]) delete s.reactions[uid];
     });
+    db.users.forEach((u) => { if (u.statusHide?.includes(uid)) u.statusHide = u.statusHide.filter((i) => i !== uid); });
     for (const [t, id] of Object.entries(db.sessions)) if (id === uid) delete db.sessions[t];
     db.blocks = db.blocks.filter((x) => x.by !== uid && x.user !== uid);
     db.declines = db.declines.filter((d) => d.from !== uid && d.to !== uid);
