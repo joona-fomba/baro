@@ -189,12 +189,21 @@ function memberName(c, userId) {
   return c.members?.find((m) => m.id === userId)?.username || friend(userId)?.username || 'Ancien membre';
 }
 
+// state.typing[clé][userId] = 'text' (écrit) ou 'voice' (enregistre un vocal)
 function typingText(c) {
-  const ids = Object.keys(state.typing[c.key] || {});
+  const t = state.typing[c.key] || {};
+  const ids = Object.keys(t);
   if (!ids.length) return null;
-  if (!isGroup(c)) return "en train d'écrire…";
-  const names = ids.map((i) => memberName(c, i));
-  return names.length === 1 ? `${names[0]} écrit…` : `${names.join(', ')} écrivent…`;
+  const voice = ids.filter((i) => t[i] === 'voice');
+  const text = ids.filter((i) => t[i] !== 'voice');
+  if (!isGroup(c)) return voice.length ? '🎤 enregistre un vocal…' : "en train d'écrire…"; // (court : tient sur un petit écran)
+  const part = (list, one, many) => {
+    if (!list.length) return null;
+    const names = list.map((i) => memberName(c, i));
+    return names.length === 1 ? `${names[0]} ${one}` : `${names.join(', ')} ${many}`;
+  };
+  return [part(voice, 'enregistre un vocal…', 'enregistrent un vocal…'), part(text, 'écrit…', 'écrivent…')]
+    .filter(Boolean).join(' · ').replace(/^/, voice.length ? '🎤 ' : '');
 }
 
 // Un message est « vu » quand tous les destinataires présents à son envoi l'ont lu
@@ -830,8 +839,8 @@ function connect() {
     if (c && (groupId ? isGroup(c) && c.id === groupId : !isGroup(c) && c.id === friendId)) loadPins();
   });
   socket.on('messages:read', onRead);
-  socket.on('typing', ({ from, group: gid, typing }) => {
-    if (!isBlocked(from)) setTyping(gid ? 'g:' + gid : 'u:' + from, from, typing);
+  socket.on('typing', ({ from, group: gid, typing, kind }) => {
+    if (!isBlocked(from)) setTyping(gid ? 'g:' + gid : 'u:' + from, from, typing, kind);
   });
   socket.on('mod:changed', () => refresh().catch(() => {}));
   socket.on('keys:changed', ({ userId }) => E2E.keyCache.delete(userId));
@@ -1785,12 +1794,12 @@ function renderChats() {
   }
   panel.replaceChildren(...nodes);
 }
-function setTyping(key, userId, typing) {
+function setTyping(key, userId, typing, kind = 'text') {
   const t = (state.typing[key] ||= {});
   const timerKey = key + '|' + userId;
   clearTimeout(typingTimers[timerKey]);
   if (typing) {
-    t[userId] = true;
+    t[userId] = kind === 'voice' ? 'voice' : 'text';
     typingTimers[timerKey] = setTimeout(() => setTyping(key, userId, false), 5000);
   } else {
     if (!t[userId]) return;
@@ -3467,6 +3476,12 @@ async function startRecording() {
   recorder.start(1000);
   stopVoice();
   stopTyping();
+  // « en train d'enregistrer un vocal… » chez les autres, rappelé toutes les 3 s (sinon ça s'efface après 5 s)
+  const target = keyFromTarget(c.key);
+  const ping = () => socket?.emit('typing', { ...target, typing: true, kind: 'voice' });
+  ping();
+  rec.ping = setInterval(ping, 3000);
+  rec.target = target;
   $('#composer').classList.add('recording');
   $('#recTime').textContent = '0:00';
   rec.timer = setInterval(() => {
@@ -3483,6 +3498,8 @@ function stopRecording() {
   if (!r) return Promise.resolve(null);
   rec = null;
   clearInterval(r.timer);
+  clearInterval(r.ping);
+  socket?.emit('typing', { ...r.target, typing: false }); // fini (envoyé ou annulé)
   $('#composer').classList.remove('recording');
   updateSendBtn();
   const d = Math.min((Date.now() - r.start) / 1000, VOICE_MAX);

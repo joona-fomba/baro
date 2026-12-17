@@ -1494,13 +1494,15 @@ io.on('connection', (socket) => {
     return { ok: true };
   });
 
-  socket.on('typing', ({ to, groupId, typing } = {}) => {
+  // « en train d'écrire… » ou, avec kind: 'voice', « en train d'enregistrer un vocal… »
+  socket.on('typing', ({ to, groupId, typing, kind } = {}) => {
     if (!allowed('typing')) return;
+    const k = typing && kind === 'voice' ? { kind: 'voice' } : {};
     if (groupId) {
       const g = groupById(groupId);
       const others = isMember(g, uid) ? g.members.filter((i) => i !== uid) : [];
-      if (others.length) toUsers(...others).emit('typing', { from: uid, group: g.id, typing: !!typing });
-    } else if (areFriends(uid, to)) toUsers(to).emit('typing', { from: uid, typing: !!typing });
+      if (others.length) toUsers(...others).emit('typing', { from: uid, group: g.id, typing: !!typing, ...k });
+    } else if (areFriends(uid, to)) toUsers(to).emit('typing', { from: uid, typing: !!typing, ...k });
   });
 
   // --- Groupes ---
