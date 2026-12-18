@@ -1608,6 +1608,7 @@ function renderGroupInfo(groupId) {
 
   body.push(galleryRow(g), callLinkRow(g), wallpaperRow(g), scheduleRow(g), ephemeralRow(g), muteRow(g), archiveRow(g),
     // 🗑️ Messages effacés pour moi seulement ; je reste dans le groupe, la discussion revient au prochain message
+    h('button', { type: 'button', id: 'groupRecs', class: 'sheet-action', onclick: () => openRecordings(g.key, () => openGroupInfo(g.id)) }, '📂 Mes enregistrements'),
     h('button', { type: 'button', id: 'groupRemoveConv', class: 'sheet-action danger', onclick: () => removeConv(g) }, '🗑️ Retirer la discussion'));
   body.push(h('h3', {}, `${g.members.length} membres · ${g.admins.length} admin${g.admins.length > 1 ? 's' : ''}`));
   // Administrateurs en premier, puis ordre alphabétique
@@ -1696,7 +1697,7 @@ function openUserSheet(user, groupId = null) {
     if (!groupId) actions.push(galleryRow(friend(user.id)), wallpaperRow(friend(user.id)), scheduleRow(friend(user.id)), ephemeralRow(friend(user.id)), muteRow(friend(user.id)), archiveRow(friend(user.id)), statusMuteRow(user));
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChatFromFriends(user.id); } }, '💬 Envoyer un message'));
   }
-  // ➕ Plus : Signaler, Bloquer, Retirer la discussion, Retirer de mes amis, Vérifier le chiffrement
+  // ➕ Plus : Mes enregistrements, Signaler, Bloquer, Retirer la discussion, Retirer de mes amis, Vérifier le chiffrement
   actions.push(h('button', { type: 'button', id: 'moreBtn', class: 'sheet-action', onclick: () => openMoreActions(user, groupId) }, '➕ Plus'));
   const fresh = friend(user.id) || user; // la phrase la plus récente
   showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(fresh, 72), h('div', { class: 'name' }, user.username),
@@ -3658,6 +3659,7 @@ function openMoreActions(user, groupId = null) {
   const c = friend(user.id);
   const back = h('button', { type: 'button', id: 'moreBack', class: 'small-btn ghost', onclick: () => openUserSheet(user, groupId) }, '← Retour');
   showModal(`➕ Plus · ${user.username}`, [h('div', { class: 'settings-list' },
+    !groupId ? h('button', { type: 'button', id: 'moreRecs', onclick: () => openRecordings('u:' + user.id, () => openMoreActions(user, groupId)) }, '📂 Mes enregistrements') : null,
     h('button', { type: 'button', id: 'moreReport', class: 'danger', onclick: () => openReport(user, groupId) }, '⚠️ Signaler'),
     isBlocked(user.id)
       ? h('button', { type: 'button', id: 'moreBlock', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
@@ -6553,7 +6555,8 @@ function startCallRec(kind) {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     ctx.resume?.().catch(() => {});
     const dest = ctx.createMediaStreamDestination();
-    crec = { kind, ctx, dest, linked: new Set(), chunks: [], t0: Date.now(), video };
+    crec = { kind, ctx, dest, linked: new Set(), chunks: [], t0: Date.now(), video,
+      key: kind === 'call' ? 'u:' + call.peerId : 'g:' + gc.groupId }; // (avec qui : pour « 📂 Mes enregistrements »)
     crecLinkAudio();
     const tracks = [...dest.stream.getAudioTracks()];
     if (video) {
@@ -6616,17 +6619,79 @@ function saveCallRecording(r) {
   const d = new Date(r.t0);
   const pad = (n) => String(n).padStart(2, '0');
   const name = `Baro-appel-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}h${pad(d.getMinutes())}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+  const meta = { id: newRecId(), key: r.key, at: r.t0, dur: r.dur || 0, video: !!r.video, type, name, size: blob.size };
+  // 📂 Gardé aussi dans Baro, sur cet appareil (jamais envoyé au serveur)
+  const kept = storeRecording(meta, blob);
+  showRecording(meta, blob, kept);
+}
+
+// ---------- 📂 Mes enregistrements (sur cet appareil : IndexedDB, jamais sur le serveur) ----------
+const recsKey = () => 'recs:' + state.me?.id; // liste (sans les fichiers)
+const recDataKey = (id) => 'recdata:' + state.me?.id + ':' + id;
+const newRecId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+async function listRecordings() {
+  try { return (await idbGet(recsKey())) || []; } catch { return []; }
+}
+async function storeRecording(meta, blob) {
+  try {
+    await idbSet(recDataKey(meta.id), { type: meta.type, bytes: await blob.arrayBuffer() });
+    await idbSet(recsKey(), [meta, ...(await listRecordings())]);
+    return true;
+  } catch (e) {
+    console.warn('Enregistrement non gardé :', e);
+    return false; // (plus de place sur l'appareil…)
+  }
+}
+async function deleteRecording(id) {
+  await idbDel(recDataKey(id)).catch(() => {});
+  await idbSet(recsKey(), (await listRecordings()).filter((x) => x.id !== id)).catch(() => {});
+}
+const recWhen = (at) => new Date(at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+// Lecture d'un enregistrement : ▶️, 💾 Enregistrer (fichier), 📤 Partager, 🗑️ Supprimer
+// kept : promesse « gardé dans Baro ? » (juste après l'appel) ; back : retour à la liste
+function showRecording(meta, blob, kept = null, back = null) {
   const url = URL.createObjectURL(blob);
-  const file = typeof File !== 'undefined' ? new File([blob], name, { type }) : null;
+  const file = typeof File !== 'undefined' ? new File([blob], meta.name, { type: meta.type }) : null;
   const canShare = !!(file && navigator.canShare?.({ files: [file] }));
+  const note = h('p', { class: 'muted', id: 'recKept', style: 'font-size:13px' });
+  if (kept) kept.then((ok) => { note.textContent = ok
+    ? '📂 Gardé dans Baro sur cet appareil : ⋮ → ➕ Plus → « 📂 Mes enregistrements ».'
+    : "⚠️ Pas assez de place pour le garder dans Baro : enregistre-le avant de fermer."; });
+  const c = convByKey(meta.key);
   modalRender = null;
-  showModal('⏺️ Appel enregistré', [
-    r.video ? h('video', { src: url, controls: true, playsinline: true, style: 'width:100%;max-height:50vh;border-radius:10px;background:#000' })
+  showModal(kept ? '⏺️ Appel enregistré' : `${meta.video ? '📹' : '📞'} ${c ? convName(c) : 'Appel'}`, [
+    meta.video ? h('video', { src: url, controls: true, playsinline: true, style: 'width:100%;max-height:50vh;border-radius:10px;background:#000' })
       : h('audio', { src: url, controls: true, style: 'width:100%' }),
-    h('p', { class: 'muted', style: 'font-size:13px' }, `${r.video ? '📹 Vidéo' : '📞 Audio'} · ${fmtCallDur(r.dur || 0)} · ${(blob.size / 1048576).toFixed(1)} Mo`),
-    h('p', { class: 'muted', style: 'font-size:13px' }, "⚠️ Il n'est gardé nulle part ailleurs : enregistre-le avant de fermer.")],
-  [h('a', { id: 'recSave', class: 'primary', href: url, download: name, style: 'text-decoration:none;text-align:center' }, '💾 Enregistrer'),
-    canShare ? h('button', { type: 'button', id: 'recShare', class: 'small-btn', onclick: () => navigator.share({ files: [file], title: name }).catch(() => {}) }, '📤 Partager') : null]);
+    h('p', { class: 'muted', style: 'font-size:13px' }, `${meta.video ? '📹 Vidéo' : '📞 Audio'} · ${recWhen(meta.at)} · ${fmtCallDur(meta.dur)} · ${fmtSize(blob.size)}`),
+    note],
+  [back ? h('button', { type: 'button', id: 'recBack', class: 'small-btn ghost', onclick: back }, '← Retour') : null,
+    h('a', { id: 'recSave', class: 'primary', href: url, download: meta.name, style: 'text-decoration:none;text-align:center' }, '💾 Enregistrer'),
+    canShare ? h('button', { type: 'button', id: 'recShare', class: 'small-btn', onclick: () => navigator.share({ files: [file], title: meta.name }).catch(() => {}) }, '📤 Partager') : null,
+    !kept ? h('button', { type: 'button', id: 'recDelete', class: 'small-btn ghost danger', onclick: async () => {
+      if (!confirm('Supprimer cet enregistrement de Baro ?')) return;
+      await deleteRecording(meta.id);
+      toast('🗑️ Enregistrement supprimé');
+      back ? back() : closeModal();
+    } }, '🗑️') : null]);
+}
+
+// 📂 Les enregistrements d'appels avec une personne (ou un groupe)
+async function openRecordings(key, back = null) {
+  const c = convByKey(key);
+  const who = c ? convName(c) : '';
+  const list = (await listRecordings()).filter((x) => x.key === key);
+  const again = () => openRecordings(key, back);
+  modalRender = null;
+  showModal(`📂 Mes enregistrements${who ? ' · ' + who : ''}`, list.length
+    ? [h('div', { class: 'settings-list', id: 'recList' }, list.map((m) => h('button', { type: 'button', class: 'rec-row', 'data-rec': m.id, onclick: async () => {
+        const d = await idbGet(recDataKey(m.id)).catch(() => null);
+        if (!d) { await deleteRecording(m.id); toast('Cet enregistrement n\'existe plus sur cet appareil'); return again(); }
+        showRecording(m, new Blob([d.bytes], { type: d.type }), null, again);
+      } }, `${m.video ? '📹' : '📞'} ${recWhen(m.at)} · ${fmtCallDur(m.dur)} · ${fmtSize(m.size)}`))),
+      h('p', { class: 'muted', style: 'font-size:13px;margin-top:10px' }, '📱 Gardés seulement sur cet appareil (pas sur tes autres appareils, ni sur le serveur Baro).')]
+    : [h('p', { class: 'placeholder', id: 'recEmpty' }, `Aucun appel enregistré${who ? ' avec ' + who : ''} sur cet appareil. Pendant un appel, touche ⏺️ pour l'enregistrer.`)],
+  back ? h('button', { type: 'button', id: 'recsBack', class: 'small-btn ghost', onclick: back }, '← Retour') : null);
 }
 
 $('#recBtn').onclick = () => (crec ? stopCallRec() : startCallRec('call'));

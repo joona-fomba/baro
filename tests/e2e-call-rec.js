@@ -118,7 +118,8 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(await waitFor(bl, recModal('video')), 'lena touche ⏹️ : « ⏺️ Appel enregistré » avec la vidéo');
   await assert(await bl.ev(playable('video')), 'la vidéo enregistrée se lit (avec image)');
   await assert(await bl.ev(`/^Baro-appel-\\d{4}-\\d\\d-\\d\\d-\\d\\dh\\d\\d\\.(webm|mp4)$/.test($('#recSave').getAttribute('download')) && $('#recSave').href.startsWith('blob:')`), `bouton 💾 : fichier « ${await bl.ev(`$('#recSave').getAttribute('download')`)} »`);
-  await assert(await bl.ev(`$('#modal').textContent.includes('📹 Vidéo · 0:0')`), 'durée et taille affichées');
+  await assert(await bl.ev(`/📹 Vidéo · .+ · 0:0\\d · \\d+ Ko/.test($('#modal').textContent)`), `date, durée et taille : « ${await bl.ev(`$('#modal p').textContent`)} »`);
+  await assert(await waitFor(bl, `$('#recKept')?.textContent.includes('📂 Gardé dans Baro sur cet appareil')`), '📂 gardé aussi dans Baro (sur cet appareil)');
   await shot(bl, 'crec-fichier.png');
   await assert(await waitFor(bo, `$('#recBadge').classList.contains('hidden')`), 'chez omar, la pastille 🔴 disparaît');
   await assert(await bl.ev(`call.pc.connectionState === 'connected' && !crec`), "l'appel continue");
@@ -188,6 +189,30 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(await bo.ev(playable('video')), 'la vidéo du groupe se lit');
   await assert(await waitFor(bl, `$('#gcRecBadge').classList.contains('hidden')`), 'chez lena, la pastille 🔴 disparaît');
   await bl.ev(`$('#gcLeave').click(); 0`);
+  // ==================== 📂 Mes enregistrements ====================
+  await bl.ev(`closeModal(); openMoreActions(friend('${b.user.id}')); 0`);
+  await assert(await waitFor(bl, `$('#modal #moreRecs')?.textContent === '📂 Mes enregistrements'`), '« ➕ Plus » : « 📂 Mes enregistrements »');
+  await bl.ev(`$('#modal #moreRecs').click(); 0`);
+  await assert(await waitFor(bl, `document.querySelectorAll('#recList .rec-row').length === 2`), 'lena : ses 2 appels enregistrés avec omar (vidéo et audio)');
+  await assert(await bl.ev(`$('#modal h2').textContent === '📂 Mes enregistrements · omar' && document.querySelector('#recList .rec-row').textContent.startsWith('📞')`), 'le plus récent en premier (📞 audio)');
+  await shot(bl, 'crec-mes-enregistrements.png');
+  await bl.ev(`document.querySelectorAll('#recList .rec-row')[1].click(); 0`);
+  await assert(await waitFor(bl, `!!document.querySelector('#modal video')`) && await bl.ev(playable('video')), 'toucher : la vidéo se relit');
+  await assert(await bl.ev(`!!$('#recSave') && !!$('#recDelete') && !!$('#recBack')`), '💾 Enregistrer, 🗑️ Supprimer, ← Retour');
+  await shot(bl, 'crec-relire.png');
+  await bl.ev(`window.confirm = () => true; $('#recDelete').click(); 0`);
+  await assert(await waitFor(bl, `document.querySelectorAll('#recList .rec-row').length === 1`), '🗑️ supprimé : il en reste 1');
+  await bl.ev(`$('#recsBack').click(); 0`);
+  await assert(await waitFor(bl, `!!$('#modal #moreRecs')`), '← Retour : la liste « ➕ Plus »');
+  await bl.ev(`closeModal(); 0`);
+  // Appel de groupe : dans les infos du groupe
+  await bo.ev(`closeModal(); openGroupInfo('${gid}'); 0`);
+  await assert(await waitFor(bo, `!!$('#modal #groupRecs')`), 'infos du groupe : « 📂 Mes enregistrements »');
+  await bo.ev(`$('#modal #groupRecs').click(); 0`);
+  await assert(await waitFor(bo, `document.querySelectorAll('#recList .rec-row').length === 1 && $('#modal h2').textContent === '📂 Mes enregistrements · Famille'`), 'omar : l\'appel de groupe enregistré');
+  await bo.ev(`openRecordings('u:${a.user.id}'); 0`);
+  await assert(await waitFor(bo, `document.querySelectorAll('#recList .rec-row').length === 1`), 'et son appel enregistré avec lena (chacun ses enregistrements)');
+  await bo.ev(`closeModal(); 0`);
   // Personne d'autre ne peut se faire passer pour un participant
   const s3 = await sock(a.token);
   const r = await call(s3, 'gcall:rec', { groupId: gid, on: true });

@@ -105,7 +105,7 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await bl.ev(`$('#modal #moreBtn').click(); 0`);
   await assert(await waitFor(bl, `$('#modal h2').textContent === '➕ Plus · omar'`), 'la liste « ➕ Plus » s\'ouvre');
   const items = await bl.ev(`[...document.querySelectorAll('#modal .settings-list button')].map((x) => x.textContent).join(' | ')`);
-  await assert(items === '⚠️ Signaler | 🚫 Bloquer | 🗑️ Retirer la discussion | 👋 Retirer de mes amis | 🔒 Vérifier le chiffrement', `dedans : ${items}`);
+  await assert(items === '📂 Mes enregistrements | ⚠️ Signaler | 🚫 Bloquer | 🗑️ Retirer la discussion | 👋 Retirer de mes amis | 🔒 Vérifier le chiffrement', `dedans : ${items}`);
   await shot(bl, 'more-liste.png');
   await bl.ev(`$('#modal #moreSafety').click(); 0`);
   await assert(await waitFor(bl, `$('#modal').textContent.includes('omar') && !$('#modal #moreSafety')`), '🔒 Vérifier le chiffrement : ouvre la vérification');
