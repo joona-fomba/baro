@@ -165,6 +165,17 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   const p3 = await sendFromLena(`await sendEncrypted(${omarConv}, 'à signer', null, { kind: 'file', blob: new Blob(['%PDF-1.4 test'], { type: 'application/pdf' }), name: 'Contrat_location.pdf' })`);
   const n3 = await show(p3);
   await assert(n3?.body === '📄 Contrat_location.pdf — à signer', `document : « ${n3?.body} »`);
+  // 🔴 Nombre de non lus : sur l'icône (n) et dans le titre de la notification (cn)
+  await assert(p1.n === 1 && p1.cn === 1 && n1.title === 'lena', '1er message : « lena », 1 non lu')
+  await assert(p3.n === 3 && p3.cn === 3 && n3.title === 'lena (3 messages)', `3e message non lu : « ${n3.title} », et 3 sur l'icône`);
+  await assert(await waitFor(bo, `unreadTotal() === 3`), 'Baro compte aussi 3 non lus pour l\'icône');
+  await bo.ev(`openChat('u:${a.user.id}'); 0`);
+  await assert(await waitFor(bo, `unreadTotal() === 0`), 'omar ouvre la discussion : 0 non lu');
+  const left = async () => sw.ev(`self.registration.getNotifications().then((l) => l.length)`);
+  let gone = false;
+  for (let i = 0; i < 30 && !gone; i++) { gone = (await left()) === 0; if (!gone) await sleep(200); }
+  await assert(gone, 'et la notification de lena (déjà lue) disparaît du téléphone');
+  await bo.ev(`closeChat(); 0`);
 
   // ---- Groupe ----
   await waitFor(bl, `!!group('${gid}')`);

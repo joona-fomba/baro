@@ -182,6 +182,7 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   const last = readPush(received.filter((r) => r.path === '/omar').at(-1));
   await assert(last.title === 'lena' && last.tag === 'u:' + a.user.id, `la notification vient de lena (${last.title})`);
   await assert(last.msg === true && typeof last.read === 'string', 'notification de message : avec les boutons ↩️ Répondre et ✅ Marquer comme lu');
+  await assert(last.cn === 8 && last.n === 8, `🔴 8 messages de lena non lus : « (8 messages) » et 8 sur l'icône (cn=${last.cn}, n=${last.n})`);
   const callPush = readPush(received.filter((r) => r.path === '/omar')[3]);
   await assert(callPush.body.includes('Appel vidéo entrant') && !callPush.msg && !callPush.read, 'notification d\'appel : sans ces boutons');
   // Le service worker affiche bien ces boutons
@@ -218,6 +219,7 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await assert(await until(() => !!groupMsgPush()), 'message de groupe : notification');
   const gp = groupMsgPush();
   await assert(gp.msg && gp.read, 'avec les 2 boutons');
+  await assert(gp.n === 1 && gp.cn === 1, `après « Marquer comme lu » : plus que ce message de groupe sur l'icône (n=${gp.n})`);
   const gr = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: gp.read }) });
   const gm = await call(sa, 'messages:get', { groupId: gid });
   await assert(gr.ok && gm.messages.filter((m) => !m.system && m.from === a.user.id).every((m) => m.readBy.includes(b.user.id)), '✅ dans le groupe : lu par omar');

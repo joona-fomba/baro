@@ -1027,6 +1027,28 @@ function logCallEnd(a, b, type) {
 
 // msg : message (m) → boutons « ↩️ Répondre » et « ✅ Marquer comme lu », et vrai texte déchiffré par le téléphone
 // callback : appel manqué → bouton « 📞 Rappeler » ('audio' ou 'video')
+// 🔴 Messages non lus d'un utilisateur : par discussion, et le total (sans les discussions en sourdine)
+// → le nombre sur l'icône de Baro (comme « 999+ » sur WhatsApp)
+function unreadCounts(uid) {
+  const friends = new Set(friendIds(uid));
+  const groups = new Map(db.groups.filter((g) => g.members.includes(uid)).map((g) => [g.id, g]));
+  const byKey = {};
+  for (const m of db.messages) {
+    if (m.system || m.deleted || m.from === uid || hiddenFrom(m, uid)) continue;
+    let key;
+    if (m.group) {
+      const g = groups.get(m.group);
+      if (!g || m.readBy?.includes(uid) || m.at < (g.joined[uid] || 0) || hasBlocked(uid, m.from)) continue;
+      key = 'g:' + g.id;
+    } else {
+      if (m.to !== uid || m.readAt || !friends.has(m.from)) continue;
+      key = 'u:' + m.from;
+    }
+    byKey[key] = (byKey[key] || 0) + 1;
+  }
+  const total = Object.entries(byKey).reduce((sum, [k, n]) => sum + (isMuted(uid, k) ? 0 : n), 0);
+  return { total, byKey };
+}
 function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call, callback }) {
   const user = userById(userId);
   if (!user || user.banned || isWatching(userId)) return;
@@ -1034,6 +1056,10 @@ function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, cal
     ...(callback ? { cb: callback } : {}),
     ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}),
     ...(m ? { who, mention: !!mention, ph: !!m.image && !m.kind } : {}) };
+  // 🔴 n : total non lu (nombre sur l'icône) ; cn : non lus de cette discussion (« omar (3 messages) »)
+  const counts = unreadCounts(userId);
+  base.n = counts.total;
+  if (msg) base.cn = counts.byKey[tag] || 1;
   db.pushSubs
     .filter((s) => s.userId === userId)
     .forEach((s) => {

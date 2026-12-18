@@ -817,6 +817,7 @@ function logoutLocal() {
   clearOutbox(); // comme les messages pas encore partis
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
+  navigator.clearAppBadge?.().catch(() => {}); // 🔴 (déconnecté : plus de nombre sur l'icône)
   Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, removed: {}, starred: {} });
   showAuth();
   renderNetBanner(); // déconnecté du compte : plus de bandeau
@@ -2135,6 +2136,31 @@ function renderChats() {
     main.forEach((c) => nodes.push(chatRow(c)));
   }
   panel.replaceChildren(...nodes);
+  scheduleBadgeSync();
+}
+
+// 🔴 Nombre de messages non lus sur l'icône de Baro (sans les discussions en sourdine), et
+// notifications des discussions déjà lues retirées (sinon Android garde le point / le nombre)
+let badgeTimer = null;
+const unreadTotal = () => conversations().reduce((sum, c) => sum + (c.unread && !isMutedConv(c) ? c.unread : 0), 0);
+function scheduleBadgeSync() {
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(syncBadge, 400);
+}
+async function syncBadge() {
+  if (!state.me) return;
+  const n = unreadTotal();
+  try {
+    if (n > 0) await navigator.setAppBadge?.(n);
+    else await navigator.clearAppBadge?.();
+  } catch { /* pas pris en charge sur cet appareil */ }
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    for (const note of (await reg?.getNotifications?.()) || []) {
+      const c = convByKey(note.data?.key || note.tag || '');
+      if (c && !c.unread && note.data?.read) note.close(); // (notifications de message seulement)
+    }
+  } catch { /* rien à faire */ }
 }
 function setTyping(key, userId, typing, kind = 'text') {
   const t = (state.typing[key] ||= {});

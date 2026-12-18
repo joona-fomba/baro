@@ -105,8 +105,16 @@ async function decryptPush(data) {
   return data.who ? `${data.mention ? '📣 ' : ''}${data.who} : ${t}` : t;
 }
 
-self.addEventListener('push', (event) => {
-  let data = {};
+// 🔴 Nombre sur l'icône de l'appli (là où le téléphone le permet ; sinon Android montre un point ou le nombre de notifications)
+async function setBadge(n) {
+  if (typeof n !== 'number') return;
+  try {
+    if (n > 0) await self.navigator.setAppBadge?.(n);
+    else await self.navigator.clearAppBadge?.();
+  } catch { /* pas pris en charge */ }
+}
+
+self.addEventListener('push', (event) => {  let data = {};
   try {
     data = event.data ? event.data.json() : {};
   } catch {
@@ -119,7 +127,10 @@ self.addEventListener('push', (event) => {
       try { body = (await decryptPush(data)) || body; } catch { /* pas pu déchiffrer : texte neutre */ }
     }
     const quiet = quietNow(prefs);
-    return self.registration.showNotification(data.title || 'Baro', {
+    await setBadge(data.n); // 🔴 nombre de messages non lus sur l'icône de Baro
+    // Plusieurs messages non lus dans la même discussion : « omar (3 messages) »
+    const title = (data.title || 'Baro') + (data.msg && data.cn > 1 ? ` (${data.cn > 999 ? '999+' : data.cn} messages)` : '');
+    return self.registration.showNotification(title, {
       body,
       tag: data.tag, // une seule notification par conversation, remplacée à chaque nouveau message
       renotify: !!data.tag && !quiet,
@@ -127,7 +138,7 @@ self.addEventListener('push', (event) => {
       // 📲 Appel entrant : la notification reste affichée et vibre longtemps, comme une sonnerie
       ...(data.call && !quiet ? { requireInteraction: true, vibrate: [800, 400, 800, 400, 800, 400, 800] } : {}),
       icon: data.icon || undefined,
-      data: { url: data.url || '/', read: data.read, cb: data.cb },
+      data: { url: data.url || '/', read: data.read, cb: data.cb, key: data.tag, n: data.n, cn: data.cn },
       // Message : deux boutons sous la notification ; appel manqué : « 📞 Rappeler » et « 💬 Message »
       actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])]
         : data.cb ? [{ action: 'callback', title: '📞 Rappeler' }, { action: 'reply', title: '💬 Message' }] : [],
@@ -140,6 +151,8 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   if (event.action === 'read' && event.notification.data?.read) {
+    const d = event.notification.data;
+    if (typeof d.n === 'number') setBadge(Math.max(0, d.n - (d.cn || 1))); // (ces messages sont lus)
     event.waitUntil(fetch('/api/notif-read', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: event.notification.data.read }),
     }).catch(() => {}));
