@@ -251,6 +251,15 @@ const MAX_CALL = 8;
 const calls = new Map();
 const callParticipants = (gid) => (calls.has(gid) ? [...calls.get(gid).participants.keys()] : []);
 
+// État de l'appel envoyé aux membres du groupe
+function callState(gid) {
+  const c = calls.get(gid);
+  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio };
+}
+function emitCallState(g, extra = []) {
+  toUsers(...new Set([...g.members, ...extra])).emit('gcall:state', callState(g.id));
+}
+
 function leaveCall(gid, userId) {
   const c = calls.get(gid);
   if (!c || !c.participants.has(userId)) return;
@@ -267,7 +276,7 @@ function leaveCall(gid, userId) {
       toUsers(...g.members).emit('message:new', m);
     }
   }
-  if (g) toUsers(...g.members).emit('gcall:state', { groupId: gid, participants: callParticipants(gid), audio: !!c.audio });
+  if (g) emitCallState(g, [userId]);
 }
 
 // « Supprimer pour moi » : le message reste pour les autres mais n'est plus envoyé à cette personne
@@ -1752,7 +1761,7 @@ io.on('connection', (socket) => {
   // --- Appels vidéo de groupe ---
   // audio : 📞 appel audio de groupe (choisi par celui qui lance l'appel ; les suivants rejoignent le même)
   on('gcall:join', ({ groupId, audio }) => {
-    const g = requireGroup(groupId);
+    const g = requireGroup(groupId); // (membres seulement, même avec le 🔗 lien d'appel)
     limit('call');
     let c = calls.get(g.id);
     if (c?.participants.has(uid)) throw new Error('Tu es déjà dans cet appel (peut-être sur un autre appareil)');
@@ -1773,9 +1782,32 @@ io.on('connection', (socket) => {
     }
     c.participants.set(uid, socket.id);
     if (others.length) toUsers(...others).emit('gcall:joined', { groupId: g.id, userId: uid });
-    toUsers(...g.members).emit('gcall:state', { groupId: g.id, participants: callParticipants(g.id), audio: c.audio });
+    emitCallState(g);
     // Le nouvel arrivant appellera chacun des participants déjà présents
     return { participants: others, audio: c.audio };
+  });
+
+  // 🔗 Lien d'appel du groupe, réservé à ses membres : ouvert, il fait rejoindre l'appel en une touche
+  // (le même lien tant qu'un administrateur ne le change pas)
+  on('gcall:link', ({ groupId, reset, origin } = {}) => {
+    const g = requireGroup(groupId);
+    if (reset) {
+      if (!g.admins.includes(uid)) throw new Error('Seuls les administrateurs peuvent changer le lien');
+      limit('profile');
+      delete g.callLink;
+    }
+    if (!g.callLink) { g.callLink = crypto.randomBytes(12).toString('base64url'); save(); }
+    const base = siteOrigin(origin);
+    const link = base ? `${base}/?gc=${g.callLink}` : null;
+    return { code: g.callLink, link, qr: link ? qrSvg(link) : null, admin: g.admins.includes(uid) };
+  });
+  // Lien ouvert : de quel groupe s'agit-il, et un appel est-il en cours ? (rien n'est dit à qui n'est pas membre)
+  on('gcall:linkInfo', ({ code }) => {
+    const g = typeof code === 'string' && /^[A-Za-z0-9_-]{16}$/.test(code) ? db.groups.find((x) => x.callLink === code) : null;
+    if (!g) throw new Error("Ce lien d'appel ne marche plus (il a peut-être été changé)");
+    if (!isMember(g, uid)) throw new Error("🔒 Ce lien d'appel est réservé aux membres du groupe");
+    const c = calls.get(g.id);
+    return { groupId: g.id, name: g.name, ongoing: !!c, audio: !!c?.audio, count: c ? c.participants.size : 0 };
   });
 
   on('gcall:leave', ({ groupId }) => leaveCall(groupId, uid));

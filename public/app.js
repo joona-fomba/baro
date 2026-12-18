@@ -1598,7 +1598,7 @@ function renderGroupInfo(groupId) {
       h('button', { type: 'button', class: 'small-btn', onclick: () => serverAction('group:rename', { groupId, name: input.value }, 'Groupe renommé') }, 'Renommer')));
   }
 
-  body.push(galleryRow(g), wallpaperRow(g), scheduleRow(g), ephemeralRow(g), muteRow(g), archiveRow(g));
+  body.push(galleryRow(g), callLinkRow(g), wallpaperRow(g), scheduleRow(g), ephemeralRow(g), muteRow(g), archiveRow(g));
   body.push(h('h3', {}, `${g.members.length} membres · ${g.admins.length} admin${g.admins.length > 1 ? 's' : ''}`));
   // Administrateurs en premier, puis ordre alphabétique
   const isAdm = (m) => g.admins.includes(m.id);
@@ -6767,6 +6767,70 @@ function hideRing() {
   $('#gcallRing').classList.add('hidden');
 }
 
+// ---------- 🔗 Lien d'appel d'un groupe ----------
+// Réservé aux membres du groupe : ouvert (depuis un autre appli, un agenda…), il fait rejoindre l'appel
+// en cours en une touche. Quelqu'un d'extérieur ne peut pas entrer. Un administrateur peut changer le lien.
+function callLinkRow(g) {
+  return h('button', { type: 'button', class: 'sheet-action', id: 'callLinkRow', onclick: () => openCallLink(g.id) }, "🔗 Lien d'appel à partager");
+}
+async function openCallLink(groupId, reset = false) {
+  modalRender = null;
+  let r;
+  try {
+    r = await emit('gcall:link', { groupId, reset, origin: location.origin });
+  } catch (e) { return toast(e.message); }
+  const g = group(groupId);
+  const link = r.link || `${location.origin}/?gc=${r.code}`;
+  const message = `Rejoins l'appel du groupe « ${g?.name || 'Baro'} » sur Baro 📞 : ${link}`;
+  const btn = (label, onclick, cls = 'small-btn') => h('button', { type: 'button', class: cls, onclick }, label);
+  const qrBox = r.qr ? h('button', { type: 'button', class: 'invite-qr', title: 'Afficher en grand', onclick: () => showQrFull(r.qr) },
+    h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.qr), alt: "QR code du lien d'appel" })) : null;
+  showModal("🔗 Lien d'appel", [
+    h('p', {}, `Envoie ce lien aux membres du groupe « ${g?.name || ''} » : en l'ouvrant, ils entrent directement dans l'appel en cours.`),
+    qrBox ? h('div', { class: 'invite-qr-wrap' }, qrBox) : null,
+    h('input', { class: 'invite-link', id: 'callLinkField', readonly: true, value: link, onclick: (e) => e.target.select() }),
+    h('div', { class: 'invite-actions' },
+      navigator.share ? btn('📤 Partager', () => navigator.share({ title: 'Baro', text: message }).catch(() => {}), 'primary') : null,
+      btn('📋 Copier', async () => toast((await copyText(link)) ? 'Lien copié' : 'Copie impossible : sélectionne le lien')),
+      h('a', { class: 'small-btn', href: 'sms:?&body=' + encodeURIComponent(message) }, '💬 SMS'),
+      h('a', { class: 'small-btn', href: 'https://wa.me/?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener' }, 'WhatsApp')),
+    h('p', { class: 'muted invite-note' },
+      "🔒 Seuls les membres du groupe peuvent entrer avec ce lien : pour quelqu'un d'autre, il ne marche pas. ",
+      r.admin ? h('button', { type: 'button', class: 'link-btn', id: 'callLinkReset', onclick: () => {
+        if (confirm("Créer un nouveau lien d'appel ? L'ancien ne marchera plus.")) openCallLink(groupId, true).then(() => toast("Nouveau lien d'appel créé"));
+      } }, 'Changer le lien') : 'Seul un administrateur peut changer le lien.'),
+  ]);
+}
+$('#gcLink').onclick = () => gc.groupId && openCallLink(gc.groupId);
+
+// Lien d'appel ouvert (/?gc=<code>) : on montre l'appel, puis « Rejoindre » (membres seulement)
+async function openCallLinkPrompt(code) {
+  modalRender = null;
+  let r;
+  try {
+    r = await emit('gcall:linkInfo', { code });
+  } catch (e) {
+    return showModal("🔗 Lien d'appel", [h('p', { id: 'callLinkError' }, e.message)]);
+  }
+  const g = group(r.groupId);
+  if (!r.ongoing || !g) {
+    return showModal(`🔗 ${r.name}`, [
+      h('p', { id: 'callLinkNone' }, `Aucun appel en cours dans « ${r.name} » pour le moment.`),
+      h('button', { type: 'button', class: 'primary', onclick: () => { closeModal(); openChat('g:' + r.groupId); } }, 'Ouvrir le groupe'),
+      h('button', { type: 'button', class: 'small-btn', onclick: () => openCallLinkPrompt(code) }, '🔁 Réessayer'),
+    ]);
+  }
+  showModal(`🔗 ${r.name}`, [
+    h('div', { class: 'sheet-head' }, convAvatar(g, 72), h('div', { class: 'name' }, r.name)),
+    h('p', { id: 'callLinkInfo', style: 'text-align:center' }, `${r.audio ? '📞 Appel audio' : '📹 Appel vidéo'} en cours · ${r.count} participant${r.count > 1 ? 's' : ''}`),
+    h('button', {
+      type: 'button', class: 'primary', id: 'callLinkJoin',
+      onclick: () => { closeModal(); joinGroupCall(r.groupId); },
+    }, "Rejoindre l'appel"),
+    h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'Annuler'),
+  ]);
+}
+
 // ---------- Notifications push ----------
 const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const swReady = 'serviceWorker' in navigator
@@ -6870,6 +6934,9 @@ function openFromUrl(url) {
   const params = new URL(url, location.origin).searchParams;
   const tab = params.get('tab');
   const key = params.get('c');
+  // 🔗 Lien d'appel d'un groupe
+  const callCode = params.get('gc');
+  if (callCode) afterUnlock(() => openCallLinkPrompt(callCode));
   if (tab) document.querySelector(`.tabs button[data-tab="${tab}"]`)?.click();
   if (key && convByKey(key)) {
     document.querySelector('.tabs button[data-tab="chats"]').click();
