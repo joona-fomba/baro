@@ -1606,7 +1606,9 @@ function renderGroupInfo(groupId) {
       h('button', { type: 'button', class: 'small-btn', onclick: () => serverAction('group:rename', { groupId, name: input.value }, 'Groupe renommé') }, 'Renommer')));
   }
 
-  body.push(galleryRow(g), callLinkRow(g), wallpaperRow(g), scheduleRow(g), ephemeralRow(g), muteRow(g), archiveRow(g));
+  body.push(galleryRow(g), callLinkRow(g), wallpaperRow(g), scheduleRow(g), ephemeralRow(g), muteRow(g), archiveRow(g),
+    // 🗑️ Messages effacés pour moi seulement ; je reste dans le groupe, la discussion revient au prochain message
+    h('button', { type: 'button', id: 'groupRemoveConv', class: 'sheet-action danger', onclick: () => removeConv(g) }, '🗑️ Retirer la discussion'));
   body.push(h('h3', {}, `${g.members.length} membres · ${g.admins.length} admin${g.admins.length > 1 ? 's' : ''}`));
   // Administrateurs en premier, puis ordre alphabétique
   const isAdm = (m) => g.admins.includes(m.id);

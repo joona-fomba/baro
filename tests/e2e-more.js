@@ -79,6 +79,8 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   const sa = await sock(a.token), sb = await sock(b.token);
   await call(sa, 'friend:request', { userId: b.user.id });
   await call(sb, 'friend:request', { userId: a.user.id });
+  const g = await call(sa, 'group:create', { name: 'Famille', memberIds: [b.user.id] });
+  const gid = g.group?.id || g.id;
   sa.close(); sb.close();
   await sleep(300);
 
@@ -144,6 +146,27 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   const r = await call(sl, 'conv:remove', { friendId: 'inconnu' });
   await assert(!!r.error, 'impossible avec quelqu\'un qui n\'est pas un ami');
   sl.close();
+
+  // ==================== 🗑️ Retirer la discussion d'un groupe ====================
+  const famRow = `[...document.querySelectorAll('#tab-chats .row')].find((r) => r.querySelector('.name')?.textContent.startsWith('Famille'))`;
+  await bl.ev(`sendEncrypted(group('${gid}'), 'Bonjour la famille').then(() => 0)`);
+  await bo.ev(`sendEncrypted(group('${gid}'), 'Bonjour lena').then(() => 0)`);
+  await bl.ev(`openChat('g:${gid}'); 0`);
+  await assert(await waitFor(bl, `state.messages.filter((m) => !m.system).length === 2`), 'groupe Famille : 2 messages');
+  await bl.ev(`openGroupInfo('${gid}'); 0`);
+  await assert(await waitFor(bl, `$('#modal #groupRemoveConv')?.textContent === '🗑️ Retirer la discussion'`), 'infos du groupe : « 🗑️ Retirer la discussion »');
+  await shot(bl, 'more-groupe.png');
+  await bl.ev(`window.confirm = () => true; $('#modal #groupRemoveConv').click(); 0`);
+  await assert(await waitFor(bl, `!state.active && !${famRow}`), 'retirée : le groupe quitte la liste des discussions');
+  await assert(await bl.ev(`$('#toast').textContent.includes('🗑️ Discussion « Famille » retirée')`), 'message « 🗑️ Discussion « Famille » retirée »');
+  await assert(await bl.ev(`!!group('${gid}')`), 'lena reste dans le groupe');
+  await bo.ev(`openChat('g:${gid}'); 0`);
+  await assert(await waitFor(bo, `state.messages.filter((m) => !m.system).length === 2`), 'omar garde les messages du groupe');
+  await bo.ev(`sendEncrypted(group('${gid}'), 'Quelqu\\'un ?').then(() => 0)`);
+  await assert(await waitFor(bl, `!!${famRow}`), 'nouveau message : le groupe revient dans la liste');
+  await bl.ev(`openChat('g:${gid}'); 0`);
+  await assert(await waitFor(bl, `state.messages.filter((m) => !m.system).length === 1`), 'avec seulement le nouveau message');
+  await bl.ev(`closeChat(); 0`);
 
   // ==================== 👋 Retirer de mes amis ====================
   const omarUser = await bl.ev(`({ id: friend('${b.user.id}').id, username: 'omar' })`);
