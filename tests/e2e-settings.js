@@ -87,7 +87,7 @@ const openSettings = async (br) => {
   await assert(await openSettings(bl), 'toucher « ⚙️ Paramètres » ouvre la fenêtre « ⚙️ Paramètres »');
   await assert(await bl.ev(`$('#menu').classList.contains('hidden')`), 'le menu ⋮ se referme');
   const list = await bl.ev(`[...document.querySelectorAll('.settings-list button')].map((b) => b.textContent)`);
-  await assert(JSON.stringify(list) === JSON.stringify(['📱 Ouvrir sur mon téléphone', '📶 Tester les appels', '🔔 Notifications', '📷 Changer la photo de profil', '🚪 Se déconnecter', '🗑️ Supprimer mon compte']), `les 6 actions, dans l'ordre (${list.join(' / ')})`);
+  await assert(JSON.stringify(list) === JSON.stringify(['📱 Ouvrir sur mon téléphone', '📶 Tester les appels', '🔔 Notifications', '🎵 Sonneries et sons', '🗓️ Disponibilité (Occupé, En réunion)', '📷 Changer la photo de profil', '🚪 Se déconnecter', '🗑️ Supprimer mon compte']), `les 8 actions, dans l'ordre (${list.join(' / ')})`);
   await assert(await bl.ev(`$('#deleteAccount').classList.contains('danger') && getComputedStyle($('#deleteAccount')).color !== getComputedStyle($('#logoutBtn')).color`), '« Supprimer mon compte » est en rouge');
   await shot(bl, 'parametres.png');
 

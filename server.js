@@ -192,6 +192,12 @@ function removeUpload(url) {
 // ---------- Helpers métier ----------
 const userById = (id) => db.users.find((u) => u.id === id);
 const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar || null, ...(u.about ? { about: u.about } : {}) });
+// 🗓️ Disponibilité : « Occupé » ou « En réunion », jusqu'à une heure donnée (ou jusqu'à ce qu'on la change).
+// Les appels ne sonnent pas : l'appelant est prévenu tout de suite.
+const BUSY_KINDS = ['busy', 'meeting'];
+const BUSY_MINUTES = [30, 60, 120, 240, 480, 0]; // 0 = jusqu'à ce que je change
+const busyOf = (u) => (u?.busy && (!u.busy.until || u.busy.until > Date.now()) ? u.busy : null);
+const withBusy = (u) => (busyOf(u) ? { busy: busyOf(u) } : {});
 // Petite phrase sous le nom : une ligne, 100 caractères max, sans caractères de contrôle
 const ABOUT_MAX = 100;
 const cleanAbout = (s) => [...String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f​-\u200F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, ABOUT_MAX).join('').trim();
@@ -256,12 +262,12 @@ function leaveCall(gid, userId) {
     calls.delete(gid);
     if (g) {
       const minutes = Math.max(1, Math.round((Date.now() - c.startedAt) / 60000));
-      const m = addSystemMessage(g, userId, `📹 Appel vidéo terminé · ${minutes} min`);
+      const m = addSystemMessage(g, userId, `${c.audio ? '📞 Appel audio' : '📹 Appel vidéo'} terminé · ${minutes} min`);
       save();
       toUsers(...g.members).emit('message:new', m);
     }
   }
-  if (g) toUsers(...g.members).emit('gcall:state', { groupId: gid, participants: callParticipants(gid) });
+  if (g) toUsers(...g.members).emit('gcall:state', { groupId: gid, participants: callParticipants(gid), audio: !!c.audio });
 }
 
 // « Supprimer pour moi » : le message reste pour les autres mais n'est plus envoyé à cette personne
@@ -296,6 +302,7 @@ function groupView(g, uid) {
     createdAt: g.createdAt,
     members: g.members.map((i) => publicUser(userById(i))),
     call: callParticipants(g.id), // participants de l'appel en cours ([] si aucun)
+    callAudio: !!calls.get(g.id)?.audio, // 📞 appel audio (sinon vidéo)
     ephemeral: g.ephemeral || 0,
     last: msgView(conv[conv.length - 1]) || null,
     unread: conv.filter((m) => !m.system && !m.deleted && m.from !== uid && !m.readBy.includes(uid) && !hasBlocked(uid, m.from)).length,
@@ -344,6 +351,7 @@ function friendsState(uid) {
       const conv = db.messages.filter((m) => between(uid, fid)(m) && !hiddenFrom(m, uid));
       return {
         ...publicUser(userById(fid)),
+        ...withBusy(userById(fid)),
         online: online.has(fid),
         lastSeen: online.has(fid) ? null : lastSeenFor(uid, fid),
         last: msgView(conv[conv.length - 1]) || null,
@@ -991,12 +999,13 @@ function logCallEnd(a, b, type) {
   liveCalls.delete(k);
   const status = c.answeredAt ? 'done' : type === 'reject' ? 'rejected' : 'missed';
   const entry = { id: newId(), from: c.from, to: c.to, audio: c.audio, at: c.at, status, dur: c.answeredAt ? Math.round((Date.now() - c.answeredAt) / 1000) : 0, hidden: [] };
+  if (type === 'dnd') entry.dnd = busyOf(userById(c.to))?.kind || 'busy'; // (manqué pendant « Occupé » / « En réunion »)
   const old = Date.now() - CALL_LOG_DAYS * 864e5;
   db.calls = db.calls.filter((x) => x.at > old).slice(-(CALL_LOG_MAX - 1));
   db.calls.push(entry);
   save();
   toUsers(c.from, c.to).emit('calls:changed');
-  if (status === 'missed') {
+  if (status === 'missed' && type !== 'dnd') { // (pas de notification pendant « Occupé » / « En réunion »)
     pushTo(c.to, { title: `${c.audio ? '📞' : '📹'} Appel manqué`, body: `${uname(c.from)} a essayé de t'appeler`, tag: 'call:' + c.from, url: '/?c=u:' + c.from, callback: c.audio ? 'audio' : 'video' });
   }
 }
@@ -1102,7 +1111,7 @@ io.on('connection', (socket) => {
   on('init', () => {
     const moderator = isModerator(userById(uid));
     return {
-      me: { ...publicUser(userById(uid)), moderator, hideLastSeen: !!userById(uid).hideLastSeen },
+      me: { ...publicUser(userById(uid)), ...withBusy(userById(uid)), moderator, hideLastSeen: !!userById(uid).hideLastSeen },
       openReports: moderator ? db.reports.filter((r) => r.status === 'open').length : 0,
       muted: activeMutes(userById(uid)),
       archived: userById(uid).archived || {},
@@ -1741,7 +1750,8 @@ io.on('connection', (socket) => {
   });
 
   // --- Appels vidéo de groupe ---
-  on('gcall:join', ({ groupId }) => {
+  // audio : 📞 appel audio de groupe (choisi par celui qui lance l'appel ; les suivants rejoignent le même)
+  on('gcall:join', ({ groupId, audio }) => {
     const g = requireGroup(groupId);
     limit('call');
     let c = calls.get(g.id);
@@ -1750,20 +1760,22 @@ io.on('connection', (socket) => {
     const others = c ? [...c.participants.keys()] : [];
     if (!c) {
       // Premier arrivé : l'appel démarre, on fait sonner les autres membres
-      c = { participants: new Map(), startedAt: Date.now() };
+      c = { participants: new Map(), startedAt: Date.now(), audio: !!audio };
       calls.set(g.id, c);
-      const m = addSystemMessage(g, uid, `📹 ${uname(uid)} a lancé un appel vidéo`);
+      const what = c.audio ? '📞 ' + uname(uid) + ' a lancé un appel audio' : '📹 ' + uname(uid) + ' a lancé un appel vidéo';
+      const m = addSystemMessage(g, uid, what);
       save();
       toUsers(...g.members).emit('message:new', m);
-      const ring = g.members.filter((i) => i !== uid && !hasBlocked(i, uid));
-      if (ring.length) toUsers(...ring).emit('gcall:ring', { groupId: g.id, from: uid });
-      ring.filter((i) => !isMuted(i, 'g:' + g.id)).forEach((i) => pushTo(i, { title: g.name, body: `📹 ${uname(uid)} a lancé un appel vidéo`, tag: 'gcall:' + g.id, url: '/?c=g:' + g.id }));
+      // (pas de sonnerie pour qui l'a bloqué, ni pour qui est « Occupé » / « En réunion »)
+      const ring = g.members.filter((i) => i !== uid && !hasBlocked(i, uid) && !busyOf(userById(i)));
+      if (ring.length) toUsers(...ring).emit('gcall:ring', { groupId: g.id, from: uid, audio: c.audio });
+      ring.filter((i) => !isMuted(i, 'g:' + g.id)).forEach((i) => pushTo(i, { title: g.name, body: what, tag: 'gcall:' + g.id, url: '/?c=g:' + g.id }));
     }
     c.participants.set(uid, socket.id);
     if (others.length) toUsers(...others).emit('gcall:joined', { groupId: g.id, userId: uid });
-    toUsers(...g.members).emit('gcall:state', { groupId: g.id, participants: callParticipants(g.id) });
+    toUsers(...g.members).emit('gcall:state', { groupId: g.id, participants: callParticipants(g.id), audio: c.audio });
     // Le nouvel arrivant appellera chacun des participants déjà présents
-    return { participants: others };
+    return { participants: others, audio: c.audio };
   });
 
   on('gcall:leave', ({ groupId }) => leaveCall(groupId, uid));
@@ -2137,6 +2149,20 @@ io.on('connection', (socket) => {
     return { hideLastSeen: !!user.hideLastSeen };
   });
 
+  // 🗓️ Occupé / En réunion (kind vide : disponible)
+  on('profile:busy', ({ kind, minutes }) => {
+    limit('profile');
+    const user = userById(uid);
+    if (!kind) delete user.busy;
+    else {
+      if (!BUSY_KINDS.includes(kind) || !BUSY_MINUTES.includes(minutes)) throw new Error('Choix invalide');
+      user.busy = { kind, until: minutes ? Date.now() + minutes * 60000 : null };
+    }
+    save();
+    toUsers(uid, ...friendIds(uid)).emit('friends:changed');
+    return { busy: busyOf(user) };
+  });
+
   on('profile:about', ({ about }) => {
     limit('profile');
     const user = userById(uid);
@@ -2207,7 +2233,8 @@ io.on('connection', (socket) => {
 
   // --- Appels vidéo : le serveur relaie seulement la signalisation WebRTC ---
   socket.on('call:signal', ({ to, type, payload } = {}) => {
-    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy'].includes(type)) return;
+    // reoffer / reanswer : renégociation pendant l'appel (📹 passer de l'audio à la vidéo sans raccrocher)
+    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy', 'reoffer', 'reanswer'].includes(type)) return;
     if (!areFriends(uid, to)) return;
     if (type === 'offer') {
       // Lancer un appel consomme le quota « appels » : on prévient l'appelant s'il est épuisé
@@ -2222,6 +2249,14 @@ io.on('connection', (socket) => {
     if (type === 'offer') logCallStart(uid, to, isAudioOffer(payload));
     else if (type === 'answer') logCallAnswered(uid, to);
     else if (type === 'end' || type === 'reject' || type === 'busy') logCallEnd(uid, to, type);
+    else if (type === 'reoffer' && !isAudioOffer(payload)) { const c = liveCalls.get(callPair(uid, to)); if (c) c.audio = false; } // devenu vidéo
+    // 🗓️ Il est « Occupé » ou « En réunion » : ça ne sonne pas, l'appelant est prévenu tout de suite
+    const busy = type === 'offer' && busyOf(userById(to));
+    if (busy) {
+      socket.emit('call:signal', { from: to, type: 'dnd', payload: busy });
+      logCallEnd(uid, to, 'dnd');
+      return;
+    }
     // 📲 Appel vers quelqu'un dont Baro est fermé : la notification fait sonner son téléphone, et l'appel
     // l'attend ici (1 min) ; s'il ouvre Baro à temps, il le reçoit et peut décrocher
     const waiting = pendingCalls.get(to);
@@ -2254,7 +2289,7 @@ io.on('connection', (socket) => {
     const calls = db.calls.filter((c) => (c.from === uid || c.to === uid) && !c.hidden?.includes(uid)).slice(-100).reverse()
       .map((c) => {
         const other = userById(c.from === uid ? c.to : c.from);
-        return { id: c.id, from: c.from, to: c.to, audio: c.audio, at: c.at, status: c.status, dur: c.dur,
+        return { id: c.id, from: c.from, to: c.to, audio: c.audio, at: c.at, status: c.status, dur: c.dur, ...(c.dnd ? { dnd: c.dnd } : {}),
           peer: { id: other?.id || null, username: other?.username || 'Ancien membre', avatar: other?.avatar || null } };
       });
     return { calls };

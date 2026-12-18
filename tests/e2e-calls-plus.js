@@ -232,7 +232,7 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   // groupe : pas de 📞, et fond pour toutes les discussions
   await bl.ev(`openChat('g:${gid}'); 0`);
   await waitFor(bl, `state.active?.key === 'g:${gid}'`);
-  await assert(await bl.ev(`$('#audioCallBtn').classList.contains('hidden')`), 'groupe : pas de bouton 📞 (appel audio à deux seulement)');
+  await assert(await bl.ev(`!$('#audioCallBtn').classList.contains('hidden') && $('#audioCallBtn').title === 'Appel audio de groupe'`), 'groupe : le bouton 📞 lance un appel audio de groupe');
   await assert(await waitFor(bl, `$('#messages').style.background === ''`), 'le groupe garde le fond par défaut');
   await bl.ev(`openWallpaper(group('${gid}')); 0`);
   await waitFor(bl, `!!$('#wallAll')`);

@@ -419,6 +419,19 @@ body.locked .qr-full { display: none; }
 /* 📞 Appel audio : pas de vidéo, la photo de l'ami reste au milieu (le son passe quand même par #remoteVideo) */
 #callOverlay.audio #localVideo, #callOverlay.audio #toggleCam, #callOverlay.audio #flipCam { display: none; }
 #callOverlay.audio #remoteVideo { opacity: 0; }
+/* 📹 Appel audio devenu vidéo d'un seul côté : pas d'aperçu tant que ma caméra est éteinte */
+#callOverlay.no-local-video #localVideo, #callOverlay.no-local-video #toggleCam, #callOverlay.no-local-video #flipCam { display: none; }
+/* 📞 Appel audio de groupe : la photo de chacun à la place de la vidéo */
+.tile-avatar { display: none; }
+#groupCall.audio .tile-avatar { display: grid; place-items: center; position: absolute; inset: 0; }
+#groupCall.audio .tile video { opacity: 0; }
+#groupCall.audio #gcCam, #groupCall.audio #gcFlip { display: none; }
+/* 🗓️ Occupé / En réunion */
+.me-busy { display: block; font-size: 12px; color: var(--danger); background: none; padding: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.busy-for { display: flex; gap: 8px; align-items: center; }
+.busy-for.off { opacity: .45; pointer-events: none; }
+.sound-opt { display: flex; align-items: center; gap: 8px; }
+.sound-opt .icon-btn { margin-left: auto; }
 .round { width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,.18); font-size: 24px; color: #fff; }
 .round.off { background: rgba(255,255,255,.85); filter: grayscale(1); }
 .round.accept { background: var(--accent); }

@@ -905,13 +905,14 @@ function connect() {
   socket.on('status:changed', () => loadStatuses().catch(() => {}));
   socket.on('call:signal', onSignal);
   socket.on('gcall:signal', onGroupSignal);
-  socket.on('gcall:ring', ({ groupId, from }) => {
-    if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from);
+  socket.on('gcall:ring', ({ groupId, from, audio }) => {
+    if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from, audio);
   });
-  socket.on('gcall:state', ({ groupId, participants }) => {
+  socket.on('gcall:state', ({ groupId, participants, audio }) => {
     const g = group(groupId);
     if (g) {
       g.call = participants;
+      g.callAudio = !!audio;
       renderChats();
       if (state.active?.key === g.key) renderChatHead();
     }
@@ -959,13 +960,20 @@ async function refresh() {
 }
 
 // ---------- En-tête, menu et onglets ----------
+let busyTimer = null;
 function renderMe() {
   $('#meBox').replaceChildren(zoomAvatar(avatar(state.me, 40), state.me.avatar, state.me.username + ' (moi)', () => [
     h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); changeMyAvatar(); } }, '📷 Changer ma photo'),
     h('button', { type: 'button', class: 'small-btn', onclick: () => { closePhotoViewer(); openAboutEditor(); } }, state.me.about ? '📝 Modifier ma phrase' : '📝 Ajouter une phrase'),
   ], state.me.about), h('div', { style: 'min-width:0' }, h('div', { class: 'name' }, state.me.username),
     h('button', { type: 'button', class: 'me-about' + (state.me.about ? '' : ' empty'), id: 'meAbout', title: 'Modifier ma petite phrase', onclick: openAboutEditor },
-      state.me.about || '+ Ajouter une petite phrase')));
+      state.me.about || '+ Ajouter une petite phrase'),
+    // 🗓️ « Occupé » / « En réunion » en cours : rappel sous mon nom (toucher pour changer)
+    activeBusy(state.me) ? h('button', { type: 'button', class: 'me-busy', id: 'meBusy', title: 'Changer ma disponibilité', onclick: openBusySettings },
+      busyLabel(activeBusy(state.me))) : null));
+  clearTimeout(busyTimer);
+  const until = activeBusy(state.me)?.until;
+  if (until) busyTimer = setTimeout(renderMe, Math.min(until - Date.now() + 500, 2 ** 31 - 1)); // (fin automatique)
   $('#modBtn').classList.toggle('hidden', !state.me.moderator);
   $('#modBadge').textContent = state.openReports;
   $('#modBadge').classList.toggle('hidden', !state.openReports);
@@ -1342,6 +1350,8 @@ function openSettings() {
     item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
     item('notifBtn', '🔔 Notifications', openNotifSettings),
+    item('soundBtn', '🎵 Sonneries et sons', openSoundSettings),
+    item('busyBtn', activeBusy(state.me) ? '🗓️ Disponibilité : ' + busyLabel(activeBusy(state.me)) : '🗓️ Disponibilité (Occupé, En réunion)', openBusySettings),
     item('changeAvatar', '📷 Changer la photo de profil', changeMyAvatar),
     item('logoutBtn', '🚪 Se déconnecter', logout),
     item('deleteAccount', '🗑️ Supprimer mon compte', deleteMyAccount, 'danger'))]);
@@ -2135,7 +2145,7 @@ function renderChatHead() {
   let sub = typingText(c);
   if (!sub) sub = isGroup(c)
     ? [...c.members].sort(byName).map((m) => (m.id === state.me.id ? 'Toi' : m.username)).join(', ')
-    : presenceLabel(c);
+    : (activeBusy(c) ? busyLabel(activeBusy(c)) + ' · ' : '') + presenceLabel(c); // 🗓️ « En réunion jusqu'à 15:30 · en ligne »
   const peer = $('#chatPeer');
   peer.replaceChildren(zoomConv(c, 40), h('div', { style: 'min-width:0' },
     h('div', { class: 'name' }, convName(c), c.ephemeral ? h('span', { class: 'eph-badge', title: 'Messages éphémères : ' + EPHEMERAL_LABEL[c.ephemeral] }, ' ⏱️') : null,
@@ -2144,7 +2154,7 @@ function renderChatHead() {
   peer.classList.add('clickable');
   peer.title = isGroup(c) ? 'Infos du groupe' : 'Options';
   $('#callBtn').title = isGroup(c) ? 'Appel vidéo de groupe' : 'Appel vidéo';
-  $('#audioCallBtn').classList.toggle('hidden', isGroup(c)); // 📞 appel audio : à deux seulement
+  $('#audioCallBtn').title = isGroup(c) ? 'Appel audio de groupe' : 'Appel audio';
 
   // Bandeau « appel en cours » dans un groupe dont on ne fait pas (encore) partie de l'appel
   const banner = $('#gcallBanner');
@@ -2152,7 +2162,7 @@ function renderChatHead() {
   banner.classList.toggle('hidden', !ongoing);
   if (ongoing) {
     banner.replaceChildren(
-      h('span', {}, `📹 Appel vidéo en cours · ${c.call.length} participant${c.call.length > 1 ? 's' : ''}`),
+      h('span', {}, `${c.callAudio ? '📞 Appel audio' : '📹 Appel vidéo'} en cours · ${c.call.length} participant${c.call.length > 1 ? 's' : ''}`),
       h('button', { type: 'button', class: 'small-btn', onclick: () => joinGroupCall(c.id) }, 'Rejoindre'));
   }
 }
@@ -2319,6 +2329,8 @@ function onMessage(m) {
     c.unread = (c.unread || 0) + 1;
     if (mentionsMe) c.mentioned = true;
   }
+  // 🎵 Baro à l'écran : petit son choisi dans les réglages (sinon c'est la notification qui sonne)
+  if (fromOther && isNew && !document.hidden && (!isMutedConv(c) || mentionsMe)) playMessageSound();
   // Une mention passe outre la sourdine
   if (fromOther && isNew && document.hidden && (!isMutedConv(c) || mentionsMe)) {
     // Le déchiffrement se fait ici, sur l'appareil : la notification locale peut montrer le texte
@@ -6071,17 +6083,116 @@ function createPeer(cfg) {
   const pc = new RTCPeerConnection(rtcOptions(cfg));
   pc.onicecandidate = (e) => e.candidate && signal('ice', e.candidate);
   pc.ontrack = (e) => {
-    $('#remoteVideo').srcObject = e.streams[0];
-    if (call.audio) startCallClock(); // 📞 on garde la photo de l'ami à l'écran
-    else $('#callInfo').classList.add('hidden');
+    const v = $('#remoteVideo');
+    if (v.srcObject !== e.streams[0]) v.srcObject = e.streams[0];
+    applySpeaker(v); // 🔊 sortie du son choisie
+    if (call.audio) {
+      startCallClock(); // 📞 on garde la photo de l'ami à l'écran
+      // 📹 Il vient d'allumer sa caméra pendant l'appel audio
+      if (e.track.kind === 'video' && call.ready) {
+        toast(`📹 ${friend(call.peerId)?.username || 'Ton ami'} a allumé sa caméra${call.stream?.getVideoTracks().length ? '' : ' · touche 📹 pour allumer la tienne'}`);
+        e.track.onunmute = refreshCallLayout;
+      }
+      refreshCallLayout();
+    } else $('#callInfo').classList.add('hidden');
   };
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') endCall(true, failedMsg());
+    if (pc.connectionState === 'connected' && !call.ready) { call.ready = true; refreshCallLayout(); showSpeakerBtn($('#speakerBtn')); }
+  };
+  // 📹 Renégociation (une caméra s'allume pendant l'appel) : la 1re offre, elle, est faite à la main
+  pc.onnegotiationneeded = async () => {
+    if (!call.ready || call.pc !== pc) return;
+    try {
+      call.makingOffer = true;
+      await pc.setLocalDescription();
+      signal('reoffer', pc.localDescription);
+    } catch (e) {
+      console.warn('Renégociation :', e);
+    } finally {
+      call.makingOffer = false;
+    }
   };
   call.stream.getTracks().forEach((t) => pc.addTrack(t, call.stream));
   call.pc = pc;
   return pc;
 }
+
+// Écran d'un appel commencé en audio : photo de l'ami tant qu'aucune caméra n'est allumée,
+// sa vidéo dès qu'il allume la sienne, mon aperçu dès que j'allume la mienne
+function refreshCallLayout() {
+  if (!call.audio) return;
+  const mine = !!call.stream?.getVideoTracks().length;
+  const theirs = !!$('#remoteVideo').srcObject?.getVideoTracks().some((t) => t.readyState === 'live');
+  const o = $('#callOverlay');
+  o.classList.toggle('audio', !mine && !theirs);
+  o.classList.toggle('no-local-video', !mine);
+  $('#callInfo').classList.toggle('hidden', theirs);
+  $('#toVideoBtn').classList.toggle('hidden', mine || !call.ready);
+}
+
+// 📹 Passer de l'audio à la vidéo sans raccrocher : j'allume ma caméra et on renégocie la connexion
+async function upgradeToVideo() {
+  if (!call.pc || !call.ready || call.upgrading || call.stream.getVideoTracks().length) return;
+  call.upgrading = true;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    const track = s.getVideoTracks()[0];
+    if (!call.pc) { track.stop(); return; } // (raccroché entre-temps)
+    call.stream.addTrack(track);
+    call.pc.addTrack(track, call.stream); // → renégociation (onnegotiationneeded)
+    $('#localVideo').srcObject = call.stream;
+    $('#localVideo').classList.remove('rear');
+    $('#toggleCam').classList.remove('off');
+    showFlipIfTwoCams($('#flipCam'));
+    refreshCallLayout();
+    toast('📹 Ta caméra est allumée');
+  } catch (e) {
+    toast(e.name === 'NotAllowedError' ? 'Accès à la caméra refusé' : 'Caméra indisponible');
+  } finally {
+    call.upgrading = false;
+  }
+}
+$('#toVideoBtn').onclick = upgradeToVideo;
+
+// ---------- 🔊 Sortie du son (haut-parleur, casque, Bluetooth…) ----------
+// Une appli web ne peut pas choisir l'écouteur du téléphone : c'est Android qui décide.
+// Quand le navigateur le permet (setSinkId) et qu'il y a plusieurs sorties, on peut choisir.
+let speakerId = ''; // '' = sortie par défaut
+const canPickSpeaker = () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+async function audioOutputs() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput'); } catch { return []; }
+}
+async function showSpeakerBtn(btn) {
+  btn.classList.add('hidden');
+  if (!canPickSpeaker()) return;
+  btn.classList.toggle('hidden', (await audioOutputs()).length < 2);
+}
+function applySpeaker(el) {
+  if (!el || !canPickSpeaker()) return Promise.resolve();
+  return el.setSinkId(speakerId).catch(() => {});
+}
+const callMediaEls = () => [$('#remoteVideo'), ...$('#gcallGrid').querySelectorAll('.tile:not(.mine) video')];
+async function openSpeakerPicker() {
+  const outs = await audioOutputs();
+  const label = (d, i) => (d.deviceId === 'default' || d.deviceId === '' ? '🔈 Par défaut' : d.deviceId === 'communications' ? '📞 Communications'
+    : /bluetooth|airpods|buds/i.test(d.label) ? '🎧 ' + d.label : /casque|headset|headphone|écouteur/i.test(d.label) ? '🎧 ' + d.label
+    : '🔊 ' + (d.label || 'Sortie ' + (i + 1)));
+  showModal('🔊 Sortie du son', [
+    ...outs.map((d, i) => h('button', {
+      type: 'button', class: 'sheet-action' + (d.deviceId === (speakerId || 'default') ? ' active' : ''), 'data-sink': d.deviceId,
+      onclick: async () => {
+        speakerId = d.deviceId === 'default' ? '' : d.deviceId;
+        await Promise.all(callMediaEls().map(applySpeaker));
+        closeModal();
+        toast(label(d, i));
+      },
+    }, label(d, i) + (d.deviceId === (speakerId || 'default') ? '  ✓' : ''))),
+    h('p', { class: 'note' }, "Le passage écouteur ↔ haut-parleur du téléphone est réglé par Android : une appli web ne peut pas le choisir. Ici, tu choisis parmi les sorties que le téléphone propose (haut-parleur, casque, Bluetooth…)."),
+  ]);
+}
+$('#speakerBtn').onclick = openSpeakerPicker;
+$('#gcSpeaker').onclick = openSpeakerPicker;
 
 // Caméra ouverte pour un appel qui s'est terminé pendant l'attente : on l'éteint
 function stopOrphanStream() {
@@ -6102,7 +6213,12 @@ $('#callBtn').onclick = () => {
   if (isGroup(c)) return joinGroupCall(c.id); // lance l'appel, ou rejoint celui en cours
   startCall(c.id, false);
 };
-$('#audioCallBtn').onclick = () => state.active && !isGroup(state.active) && startCall(state.active.id, true);
+$('#audioCallBtn').onclick = () => {
+  const c = state.active;
+  if (!c) return;
+  if (isGroup(c)) return joinGroupCall(c.id, true); // 📞 appel audio de groupe (ou rejoint celui en cours)
+  startCall(c.id, true);
+};
 
 // Appelle un ami : audio = 📞 sans caméra, sinon 📹 vidéo (depuis la discussion, l'historique ou « Rappeler »)
 async function startCall(peerId, audio) {
@@ -6111,6 +6227,7 @@ async function startCall(peerId, audio) {
   // (même hors ligne : si Baro est fermé chez lui, une notification fait sonner son téléphone)
   call.peerId = peerId;
   call.audio = !!audio;
+  call.caller = true;
   showCall('Appel en cours…');
   try {
     const [cfg] = await Promise.all([iceConfig(), getMedia()]);
@@ -6130,8 +6247,10 @@ async function onSignal({ from, type, payload }) {
     call.peerId = from;
     call.incomingOffer = payload;
     call.audio = isAudioOffer(payload);
+    call.caller = false;
     const what = call.audio ? '📞 Appel audio entrant' : '📹 Appel vidéo entrant';
     showCall(what.slice(3) + '…', true);
+    startRingtone(); // 🎵
     if (document.hidden) notify(friend(from)?.username || 'Appel', what, 'u:' + from);
     return;
   }
@@ -6140,6 +6259,22 @@ async function onSignal({ from, type, payload }) {
     clearTimeout(call.ringTimer);
     await call.pc.setRemoteDescription(payload);
     await flushIce();
+  } else if (type === 'reoffer' && call.pc) {
+    // 📹 Il allume sa caméra : on accepte la nouvelle offre. Si nous en faisions une au même moment,
+    // celui qui a appelé garde la sienne (l'autre s'efface) : jamais de blocage.
+    const pc = call.pc;
+    if ((call.makingOffer || pc.signalingState !== 'stable') && call.caller) return;
+    try {
+      await pc.setRemoteDescription(payload);
+      await pc.setLocalDescription();
+      signal('reanswer', pc.localDescription);
+    } catch (e) { console.warn('Renégociation :', e); }
+  } else if (type === 'reanswer' && call.pc) {
+    await call.pc.setRemoteDescription(payload).catch((e) => console.warn('Renégociation :', e));
+  } else if (type === 'dnd') { // 🗓️ Il est « Occupé » / « En réunion » : ça n'a pas sonné chez lui
+    const f = friend(from);
+    endCall(false);
+    showBusyNotice(f, payload);
   } else if (type === 'ice') {
     if (call.pc?.remoteDescription) await call.pc.addIceCandidate(payload).catch(() => {});
     else call.pendingIce.push(payload);
@@ -6168,6 +6303,7 @@ async function checkPendingCall() {
 }
 
 $('#acceptCall').onclick = async () => {
+  stopRingtone();
   $('#acceptCall').classList.add('hidden');
   showCall('Connexion…');
   try {
@@ -6188,14 +6324,19 @@ $('#hangupBtn').onclick = () => endCall(true, null, call.incomingOffer && !call.
 
 function endCall(notifyPeer, message, type = 'end') {
   if (notifyPeer && call.peerId && socket) signal(type, null);
+  stopRingtone();
   clearTimeout(call.ringTimer);
   clearInterval(call.clock);
   call.pc?.close();
   call.stream?.getTracks().forEach((t) => t.stop());
-  Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null });
+  Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null,
+    ready: false, caller: false, makingOffer: false, upgrading: false });
   $('#remoteVideo').srcObject = null;
   $('#localVideo').srcObject = null;
   $('#callOverlay').classList.add('hidden');
+  $('#callOverlay').classList.remove('audio', 'no-local-video');
+  $('#toVideoBtn').classList.add('hidden');
+  $('#speakerBtn').classList.add('hidden');
   if (message) toast(message);
 }
 
@@ -6207,7 +6348,7 @@ $('#toggleMic').onclick = () => {
 };
 $('#toggleCam').onclick = () => {
   const t = call.stream?.getVideoTracks()[0];
-  if (!t) return;
+  if (!t) return upgradeToVideo(); // (appel audio : allumer la caméra)
   t.enabled = !t.enabled;
   $('#toggleCam').classList.toggle('off', !t.enabled);
 };
@@ -6248,7 +6389,8 @@ function renderCalls() {
     const missed = isMissedCall(c);
     const label = out
       ? (c.status === 'done' ? 'Appel passé' : c.status === 'rejected' ? 'Refusé' : 'Sans réponse')
-      : (c.status === 'done' ? 'Appel reçu' : c.status === 'rejected' ? 'Refusé' : 'Appel manqué');
+      : (c.status === 'done' ? 'Appel reçu' : c.status === 'rejected' ? 'Refusé' : 'Appel manqué')
+      + (c.dnd ? (out ? ` (${c.dnd === 'meeting' ? 'en réunion' : 'occupé'})` : ` (${c.dnd === 'meeting' ? '📅 pendant ta réunion' : '🔴 tu étais occupé'})`) : '');
     const when = `${sameDay(c.at, Date.now()) ? '' : dayLabel(c.at) + ', '}${hhmm(c.at)}`;
     const row = h('div', { class: 'row call-row' + (missed ? ' missed' : ''), 'data-id': c.id, title: f ? 'Ouvrir la discussion' : '' },
       avatar(who, 44),
@@ -6278,33 +6420,181 @@ async function clearCalls() {
   } catch (e) { toast(e.message); }
 }
 
+// ---------- 🎵 Sonnerie d'appel et son des messages (quand Baro est à l'écran) ----------
+// Sons fabriqués par le navigateur (Web Audio) : rien à télécharger. Quand Baro est fermé ou en
+// arrière-plan, c'est Android qui joue le son des notifications (réglable dans les paramètres du téléphone).
+const RINGTONES = [['classique', '📞 Classique'], ['douce', '🌙 Douce'], ['marimba', '🎶 Marimba'], ['bip', '📟 Bip'], ['none', '🔕 Silencieuse (vibreur)']];
+const MSG_SOUNDS = [['pop', '💧 Pop'], ['ding', '🔔 Ding'], ['goutte', '🫧 Goutte'], ['none', '🔕 Aucun son']];
+// [fréquence, début (s), durée (s), forme, volume, fréquence d'arrivée (glissando)]
+const TONE_NOTES = {
+  classique: [[880, 0, 0.3, 'sine', 0.25], [660, 0.35, 0.3, 'sine', 0.25], [880, 0.9, 0.3, 'sine', 0.25], [660, 1.25, 0.3, 'sine', 0.25]],
+  douce: [[523, 0, 0.7, 'triangle', 0.2], [659, 0.45, 0.7, 'triangle', 0.2], [784, 0.9, 1.1, 'triangle', 0.2]],
+  marimba: [[784, 0, 0.2, 'sine', 0.3], [988, 0.2, 0.2, 'sine', 0.3], [1175, 0.4, 0.2, 'sine', 0.3], [988, 0.6, 0.2, 'sine', 0.3], [784, 0.8, 0.35, 'sine', 0.3]],
+  bip: [[1000, 0, 0.12, 'square', 0.07], [1000, 0.22, 0.12, 'square', 0.07], [1000, 0.44, 0.12, 'square', 0.07]],
+  pop: [[520, 0, 0.09, 'sine', 0.3, 900]],
+  ding: [[1320, 0, 0.6, 'sine', 0.2], [2640, 0, 0.35, 'sine', 0.05]],
+  goutte: [[1400, 0, 0.16, 'sine', 0.25, 500]],
+};
+const RING_PERIOD = { classique: 3000, douce: 3200, marimba: 2400, bip: 1600 };
+const soundKey = () => 'baroSounds:' + state.me?.id;
+function soundPrefs() {
+  try { return { ring: 'classique', msg: 'pop', ...JSON.parse(localStorage.getItem(soundKey()) || '{}') }; } catch { return { ring: 'classique', msg: 'pop' }; }
+}
+let audioCtxObj = null;
+const soundLog = []; // sons joués (sert aussi aux tests)
+function playNotes(name) {
+  const notes = TONE_NOTES[name];
+  if (!notes) return;
+  soundLog.push(name);
+  try {
+    audioCtxObj ||= new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = audioCtxObj;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const t0 = ctx.currentTime + 0.03;
+    for (const [f, start, dur, type, vol, to] of notes) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f, t0 + start);
+      if (to) o.frequency.exponentialRampToValueAtTime(to, t0 + start + dur);
+      g.gain.setValueAtTime(0.0001, t0 + start);
+      g.gain.exponentialRampToValueAtTime(vol, t0 + start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0 + start);
+      o.stop(t0 + start + dur + 0.05);
+    }
+  } catch { /* pas de son sur cet appareil */ }
+}
+let ringLoop = null;
+// Sonnerie d'un appel entrant, en boucle jusqu'à décrocher / raccrocher (rien la nuit en 🔕 Ne pas déranger)
+function startRingtone() {
+  stopRingtone();
+  const name = soundPrefs().ring;
+  if (quietHours()) return;
+  const once = () => {
+    if (document.hidden) return; // (en arrière-plan, la notification sonne déjà)
+    if (name !== 'none') playNotes(name);
+    navigator.vibrate?.([600, 300, 600]);
+  };
+  once();
+  ringLoop = setInterval(once, RING_PERIOD[name] || 3000);
+}
+function stopRingtone() {
+  if (!ringLoop) return;
+  clearInterval(ringLoop);
+  ringLoop = null;
+  navigator.vibrate?.(0);
+}
+function playMessageSound() {
+  const name = soundPrefs().msg;
+  if (name !== 'none' && !quietHours()) playNotes(name);
+}
+function openSoundSettings() {
+  modalRender = null;
+  const p = soundPrefs();
+  const pick = (kind, list) => list.map(([id, label]) => h('label', { class: 'notif-opt sound-opt' },
+    h('input', { type: 'radio', name: 'snd-' + kind, value: id, checked: p[kind] === id || null, onchange: () => { if (id !== 'none') playNotes(id); } }),
+    h('span', {}, label),
+    id !== 'none' ? h('button', { type: 'button', class: 'icon-btn small', title: 'Écouter', 'data-try': id, onclick: (e) => { e.preventDefault(); playNotes(id); } }, '▶️') : null));
+  showModal('🎵 Sonneries et sons', [
+    h('h3', {}, "Sonnerie d'appel"), ...pick('ring', RINGTONES),
+    h('h3', {}, 'Son des messages'), ...pick('msg', MSG_SOUNDS),
+    h('p', { class: 'note' }, "Ces sons sont joués quand Baro est à l'écran. Quand Baro est fermé ou en arrière-plan, c'est Android qui joue le son des notifications : pour le changer, va dans les paramètres du téléphone → Applis → Baro → Notifications."),
+    h('button', {
+      type: 'button', class: 'primary', id: 'soundSave',
+      onclick: () => {
+        const val = (k) => document.querySelector(`#modal input[name="snd-${k}"]:checked`)?.value;
+        try { localStorage.setItem(soundKey(), JSON.stringify({ ring: val('ring') || 'classique', msg: val('msg') || 'pop' })); } catch {}
+        closeModal();
+        toast('🎵 Sons enregistrés');
+      },
+    }, 'Enregistrer'),
+  ]);
+}
+
+// ---------- 🗓️ Disponibilité : « Occupé » ou « En réunion » ----------
+// Mes amis le voient en haut de notre discussion ; s'ils m'appellent, ça ne sonne pas et ils sont prévenus.
+const BUSY = { busy: '🔴 Occupé', meeting: '📅 En réunion' };
+const activeBusy = (u) => (u?.busy && (!u.busy.until || u.busy.until > Date.now()) ? u.busy : null);
+function busyLabel(b) {
+  if (!b) return '';
+  if (!b.until) return BUSY[b.kind] || BUSY.busy;
+  const when = sameDay(b.until, Date.now()) ? hhmm(b.until) : `${dayLabel(b.until).toLowerCase()} ${hhmm(b.until)}`;
+  return `${BUSY[b.kind] || BUSY.busy} jusqu'à ${when}`;
+}
+function openBusySettings() {
+  modalRender = null;
+  const cur = activeBusy(state.me);
+  const kinds = [['', '✅ Disponible'], ['busy', BUSY.busy], ['meeting', BUSY.meeting]];
+  const durations = [[30, '30 min'], [60, '1 heure'], [120, '2 heures'], [240, '4 heures'], [480, '8 heures'], [0, "Jusqu'à ce que je change"]];
+  const dur = h('select', { id: 'busyFor' }, ...durations.map(([m, l]) => h('option', { value: m, selected: m === 60 || null }, l)));
+  const durRow = h('div', { class: 'field busy-for' + (cur ? '' : ' off') }, h('span', {}, 'Pendant :'), dur);
+  showModal('🗓️ Disponibilité', [
+    cur ? h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'En ce moment : ' + busyLabel(cur)) : null,
+    ...kinds.map(([k, l]) => h('label', { class: 'notif-opt' },
+      h('input', { type: 'radio', name: 'busyKind', value: k, checked: (cur?.kind || '') === k || null, onchange: () => durRow.classList.toggle('off', !k) }),
+      h('span', {}, l))),
+    durRow,
+    h('p', { class: 'note' }, "Pendant ce temps, les appels ne sonnent pas : celui qui t'appelle est prévenu tout de suite que tu es occupé, et son appel apparaît dans ton historique. Les messages arrivent normalement."),
+    h('button', {
+      type: 'button', class: 'primary', id: 'busySave',
+      onclick: async () => {
+        const kind = document.querySelector('#modal input[name="busyKind"]:checked')?.value || '';
+        try {
+          const r = await emit('profile:busy', { kind, minutes: Number(dur.value) });
+          if (r.busy) state.me.busy = r.busy; else delete state.me.busy;
+          renderMe();
+          closeModal();
+          toast(r.busy ? busyLabel(r.busy) : '✅ Tu es de nouveau disponible');
+        } catch (e) { toast(e.message); }
+      },
+    }, 'Enregistrer'),
+  ]);
+}
+// Mon appel n'a pas sonné chez lui : il est occupé
+function showBusyNotice(f, b) {
+  const name = f?.username || 'Ton ami';
+  showModal(`${(BUSY[b?.kind] || BUSY.busy).split(' ')[0]} ${name}`, [
+    h('p', { id: 'busyNotice' }, `${name} est ${b?.kind === 'meeting' ? 'en réunion' : 'occupé(e)'}${b?.until ? ` jusqu'à ${hhmm(b.until)}` : ''}. Son téléphone n'a pas sonné : ton appel apparaîtra dans son historique.`),
+    f ? h('button', { type: 'button', class: 'primary', onclick: () => { closeModal(); openChatFromFriends(f.id); } }, '💬 Lui écrire un message') : null,
+    h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'OK'),
+  ]);
+}
+
 // ---------- Appels vidéo de groupe (WebRTC « mesh ») ----------
 // Chaque participant a une connexion directe avec chacun des autres.
 // Le nouvel arrivant appelle tous ceux déjà présents ; ceux-ci ne font que répondre.
 const gc = { groupId: null, stream: null, ice: null, peers: new Map(), ringing: null, ringTimer: null };
 const inAnyCall = () => !!call.peerId || !!gc.groupId;
 
-async function joinGroupCall(groupId) {
+// audio : 📞 appel audio de groupe (si un appel est déjà en cours, on le rejoint tel qu'il est)
+async function joinGroupCall(groupId, audio = false) {
   if (inAnyCall()) return toast("Termine d'abord ton appel en cours");
-  if (!group(groupId)) return;
+  const g = group(groupId);
+  if (!g) return;
   hideRing();
   gc.groupId = groupId;
+  gc.audio = g.call?.length ? !!g.callAudio : !!audio;
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("La caméra n'est accessible qu'en https ou sur localhost");
-    [gc.ice, gc.stream] = await Promise.all([iceConfig(), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true })]);
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(`${gc.audio ? 'Le micro' : 'La caméra'} n'est accessible qu'en https ou sur localhost`);
+    [gc.ice, gc.stream] = await Promise.all([iceConfig(),
+      navigator.mediaDevices.getUserMedia(gc.audio ? { audio: true } : { video: { facingMode: 'user' }, audio: true })]);
   } catch (e) {
     gc.groupId = null;
-    return toast(e.name === 'NotAllowedError' ? 'Accès à la caméra refusé' : e.message);
+    return toast(e.name === 'NotAllowedError' ? (gc.audio ? 'Accès au micro refusé' : 'Accès à la caméra refusé') : e.message);
   }
   $('#gcMic').classList.remove('off');
   $('#gcCam').classList.remove('off');
-  showFlipIfTwoCams($('#gcFlip'));
+  $('#groupCall').classList.toggle('audio', gc.audio);
+  if (gc.audio) $('#gcFlip').classList.add('hidden');
+  else showFlipIfTwoCams($('#gcFlip'));
+  showSpeakerBtn($('#gcSpeaker'));
   $('#groupCall').classList.remove('hidden');
   addTile(state.me.id, gc.stream, true);
   renderCallTitle();
   if (state.active) renderChatHead();
   try {
-    const { participants } = await emit('gcall:join', { groupId });
+    const { participants } = await emit('gcall:join', { groupId, audio: gc.audio });
     for (const id of participants) {
       const pc = groupPeer(id);
       await pc.setLocalDescription(await pc.createOffer());
@@ -6323,8 +6613,11 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.groupId = null;
   gc.stream = null;
   gc.ice = null;
+  gc.audio = false;
   $('#gcallGrid').replaceChildren();
   $('#groupCall').classList.add('hidden');
+  $('#groupCall').classList.remove('audio');
+  $('#gcSpeaker').classList.add('hidden');
   if (state.active) renderChatHead();
   if (message) toast(message);
 }
@@ -6394,8 +6687,10 @@ function addTile(id, stream, mine = false) {
   let tile = $('#gcallGrid').querySelector(`[data-id="${id}"]`);
   if (!tile) {
     const name = mine ? 'Toi' : memberName(group(gc.groupId) || {}, id);
+    const who = mine ? state.me : group(gc.groupId)?.members.find((m) => m.id === id) || { username: name };
     tile = h('div', { class: 'tile' + (mine ? ' mine' : ''), 'data-id': id },
       h('video', { autoplay: true, playsinline: true }),
+      h('div', { class: 'tile-avatar' }, avatar(who, 72)), // 📞 appel audio : la photo à la place de la vidéo
       h('div', { class: 'tile-name' }, name),
       h('div', { class: 'tile-state' }, 'Connexion…'));
     $('#gcallGrid').append(tile);
@@ -6404,6 +6699,7 @@ function addTile(id, stream, mine = false) {
     const video = tile.querySelector('video');
     video.muted = mine; // on ne s'entend pas soi-même
     video.srcObject = stream;
+    if (!mine) applySpeaker(video); // 🔊
     setTileState(id, '');
   }
   layoutGrid();
@@ -6428,7 +6724,7 @@ function renderCallTitle() {
   const g = group(gc.groupId);
   if (!g) return;
   const n = $('#gcallGrid').children.length;
-  $('#gcallTitle').textContent = `📹 ${g.name} · ${n} participant${n > 1 ? 's' : ''}`;
+  $('#gcallTitle').textContent = `${gc.audio ? '📞' : '📹'} ${g.name} · ${n} participant${n > 1 ? 's' : ''}`;
 }
 
 $('#gcLeave').onclick = () => leaveGroupCall(true);
@@ -6448,12 +6744,13 @@ $('#gcFlip').onclick = () => switchCamera(gc.stream, [...gc.peers.values()].map(
   [$('#gcallGrid').querySelector(`[data-id="${state.me.id}"] video`)]);
 
 // Sonnerie quand un membre lance un appel de groupe
-function showRing(groupId, from) {
+function showRing(groupId, from, audio = false) {
   const g = group(groupId);
   if (!g) return;
   clearTimeout(gc.ringTimer);
   gc.ringing = groupId;
-  const text = `📹 ${memberName(g, from)} lance un appel vidéo`;
+  const text = audio ? `📞 ${memberName(g, from)} lance un appel audio` : `📹 ${memberName(g, from)} lance un appel vidéo`;
+  if (!isMutedConv(g)) startRingtone(); // 🎵
   $('#gcallRing').replaceChildren(
     convAvatar(g, 44),
     h('div', { class: 'body' }, h('div', { class: 'name' }, g.name), h('div', { class: 'preview' }, text)),
@@ -6465,6 +6762,7 @@ function showRing(groupId, from) {
 }
 function hideRing() {
   clearTimeout(gc.ringTimer);
+  if (gc.ringing) stopRingtone();
   gc.ringing = null;
   $('#gcallRing').classList.add('hidden');
 }
