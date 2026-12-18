@@ -817,7 +817,7 @@ function logoutLocal() {
   clearOutbox(); // comme les messages pas encore partis
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
-  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, starred: {} });
+  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, removed: {}, starred: {} });
   showAuth();
   renderNetBanner(); // déconnecté du compte : plus de bandeau
 }
@@ -892,6 +892,7 @@ function connect() {
   socket.on('messages:expired', ({ ids }) => onExpired(ids));
   socket.on('mutes:changed', ({ muted }) => onMutes(muted));
   socket.on('archives:changed', ({ archived }) => onArchives(archived));
+  socket.on('conv:removed', ({ removed, key }) => onRemoved(removed, key)); // 🗑️ retirée depuis un autre appareil
   socket.on('pins:changed', ({ friendId, groupId }) => {
     const c = state.active;
     if (c && (groupId ? isGroup(c) && c.id === groupId : !isGroup(c) && c.id === friendId)) loadPins();
@@ -942,7 +943,7 @@ async function refresh() {
   d.groups.forEach((g) => Object.assign(g, { type: 'group', key: 'g:' + g.id }));
   Object.assign(state, {
     me: d.me, friends: d.friends, groups: d.groups, incoming: d.incoming, outgoing: d.outgoing,
-    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, starred: d.starred || {},
+    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, removed: d.removed || {}, starred: d.starred || {},
   });
   if (E2E.readyFor !== state.me.id) {
     E2E.readyFor = state.me.id;
@@ -1694,11 +1695,8 @@ function openUserSheet(user, groupId = null) {
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChatFromFriends(user.id); } }, '💬 Envoyer un message'));
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); removeFriend(user); } }, '👋 Retirer de mes amis'));
   }
-  actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => openSafety(user) }, '🔒 Vérifier le chiffrement'));
-  actions.push(h('button', { type: 'button', class: 'sheet-action danger', onclick: () => openReport(user, groupId) }, '⚠️ Signaler'));
-  actions.push(isBlocked(user.id)
-    ? h('button', { type: 'button', class: 'sheet-action', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
-    : h('button', { type: 'button', class: 'sheet-action danger', onclick: async () => { if (await block(user)) closeModal(); } }, '🚫 Bloquer'));
+  // ➕ Plus : Signaler, Bloquer, Retirer la discussion, Vérifier le chiffrement
+  actions.push(h('button', { type: 'button', id: 'moreBtn', class: 'sheet-action', onclick: () => openMoreActions(user, groupId) }, '➕ Plus'));
   const fresh = friend(user.id) || user; // la phrase la plus récente
   showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(fresh, 72), h('div', { class: 'name' }, user.username),
     fresh.about ? h('div', { class: 'sheet-about' }, fresh.about) : null), ...actions]);
@@ -2100,7 +2098,7 @@ function chatRow(c) {
 let archiveView = false; // liste des discussions archivées affichée
 function renderChats() {
   const panel = $('#tab-chats');
-  const all = conversations();
+  const all = conversations().filter((c) => !isRemoved(c)); // 🗑️ (retirées : jusqu'au prochain message)
   const archived = all.filter(isArchived);
   if (archiveView && !archived.length) archiveView = false;
   const nodes = [];
@@ -2122,10 +2120,10 @@ function renderChats() {
           : h('span', { class: 'time' }, String(archived.length)))));
     }
     const main = all.filter((c) => !isArchived(c));
-    if (!all.length) {
+    if (!conversations().length) {
       nodes.push(h('p', { class: 'placeholder' }, "Tu n'as pas encore d'amis. Va dans l'onglet « Amis » pour en chercher."));
     } else if (!main.length) {
-      nodes.push(h('p', { class: 'placeholder' }, 'Toutes tes discussions sont archivées.'));
+      nodes.push(h('p', { class: 'placeholder' }, archived.length ? 'Toutes tes discussions sont archivées.' : 'Aucune discussion pour le moment.'));
     }
     main.forEach((c) => nodes.push(chatRow(c)));
   }
@@ -3627,6 +3625,46 @@ function onArchives(archived) {
 const archiveRow = (c) => (isArchived(c)
   ? h('button', { type: 'button', class: 'sheet-action', onclick: () => setArchived(c, false) }, '📤 Désarchiver la discussion')
   : h('button', { type: 'button', class: 'sheet-action', onclick: () => setArchived(c, true) }, '🗄️ Archiver la discussion'));
+
+// ---------- 🗑️ Retirer une discussion (pour moi seulement ; elle revient au prochain message) ----------
+const isRemoved = (c) => { const t = state.removed?.[c?.key]; return !!t && !((c.last?.at || 0) > t); };
+async function removeConv(c) {
+  const name = convName(c);
+  const msg = isGroup(c)
+    ? `Retirer la discussion « ${name} » ?\n\nSes messages seront effacés pour toi seulement (pas pour les autres membres). Tu restes dans le groupe : la discussion reviendra au prochain message.`
+    : `Retirer la discussion avec ${name} ?\n\nVos messages seront effacés pour toi seulement (${name} garde les siens). Vous restez amis : la discussion reviendra au prochain message.`;
+  if (!confirm(msg)) return;
+  try {
+    const d = await emit('conv:remove', readTarget(c));
+    closeModal();
+    onRemoved(d.removed, c.key);
+    toast(isGroup(c) ? `🗑️ Discussion « ${name} » retirée` : `🗑️ Discussion avec ${name} retirée`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function onRemoved(removed, key) {
+  state.removed = removed || {};
+  const c = convByKey(key);
+  if (c) Object.assign(c, { last: null, unread: 0, mentioned: false });
+  if (state.active?.key === key) closeChat();
+  renderChats();
+}
+
+// ➕ « Plus » : les actions plus rares d'une discussion privée, regroupées dans une 2e liste
+function openMoreActions(user, groupId = null) {
+  modalRender = null;
+  const c = friend(user.id);
+  const back = h('button', { type: 'button', id: 'moreBack', class: 'small-btn ghost', onclick: () => openUserSheet(user, groupId) }, '← Retour');
+  showModal(`➕ Plus · ${user.username}`, [h('div', { class: 'settings-list' },
+    h('button', { type: 'button', id: 'moreReport', class: 'danger', onclick: () => openReport(user, groupId) }, '⚠️ Signaler'),
+    isBlocked(user.id)
+      ? h('button', { type: 'button', id: 'moreBlock', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
+      : h('button', { type: 'button', id: 'moreBlock', class: 'danger', onclick: async () => { if (await block(user)) closeModal(); } }, '🚫 Bloquer'),
+    c && !groupId ? h('button', { type: 'button', id: 'moreRemove', class: 'danger', onclick: () => removeConv(c) }, '🗑️ Retirer la discussion') : null,
+    h('button', { type: 'button', id: 'moreSafety', onclick: () => openSafety(user) }, '🔒 Vérifier le chiffrement'))],
+  back);
+}
 // Appui long / clic droit sur une ligne de la liste
 function openChatActions(c) {
   modalRender = () => {

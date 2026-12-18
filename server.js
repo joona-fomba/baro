@@ -1126,6 +1126,7 @@ io.on('connection', (socket) => {
       openReports: moderator ? db.reports.filter((r) => r.status === 'open').length : 0,
       muted: activeMutes(userById(uid)),
       archived: userById(uid).archived || {},
+      removed: userById(uid).removed || {}, // 🗑️ discussions retirées (et quand)
       starred: userById(uid).starred || {},
       ...friendsState(uid),
     };
@@ -1518,6 +1519,33 @@ io.on('connection', (socket) => {
     save();
     toUsers(uid).emit('archives:changed', { archived: list }); // mes autres appareils
     return { archived: list };
+  });
+
+  // 🗑️ Retirer une discussion (pour moi seulement) : ses messages sont masqués pour moi et elle quitte
+  // la liste jusqu'au prochain message. L'autre personne (ou le groupe) garde tout.
+  on('conv:remove', ({ friendId, groupId }) => {
+    let key, msgs;
+    if (groupId) {
+      const g = requireGroup(groupId);
+      key = 'g:' + g.id;
+      msgs = groupMessages(g, uid);
+    } else {
+      requireFriend(friendId);
+      key = 'u:' + friendId;
+      msgs = db.messages.filter((m) => between(uid, friendId)(m) && !hiddenFrom(m, uid));
+    }
+    limit('archive');
+    for (const m of msgs) m.hiddenFor = [...(m.hiddenFor || []), uid];
+    const me = userById(uid);
+    me.removed = { ...(me.removed || {}), [key]: Date.now() };
+    if (me.archived?.[key]) { // (plus rien à archiver)
+      me.archived = { ...me.archived };
+      delete me.archived[key];
+      toUsers(uid).emit('archives:changed', { archived: me.archived });
+    }
+    save();
+    toUsers(uid).emit('conv:removed', { removed: me.removed, key }); // mes autres appareils
+    return { removed: me.removed };
   });
 
   // Modifier son message (15 min) : le nouveau texte est chiffré à part, comme une réaction ({ t, ex: id }).
