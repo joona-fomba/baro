@@ -175,6 +175,29 @@ const ready = `typeof state !== 'undefined' && !!state.me && !!E2E.device && !$(
   await pressBack(); await pressBack();
   await assert(await waitFor(bl, `!${inChat} && $('#modal').classList.contains('hidden')`) && await wouldExit(), 'fenêtre puis discussion fermées, puis retour = quitter');
 
+  // ---- Fermer puis rouvrir très vite (le bug : Baro quittait sa propre page) ----
+  const pageId = await bl.ev(`window.__page = Math.random(); window.__page`);
+  for (let i = 0; i < 5; i++) {
+    // onglet Amis → Discussions, et aussitôt la photo de profil en grand, puis on la ferme avec ✕
+    await bl.ev(`document.querySelector('.tabs button[data-tab="friends"]').click(); 0`);
+    await sleep(50);
+    await bl.ev(`document.querySelector('.tabs button[data-tab="chats"]').click(); openPhotoViewer('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', 'omar'); 0`);
+    await sleep(30 * i);
+    await bl.ev(`closePhotoViewer(); 0`);
+    await sleep(30);
+    // fenêtre ouverte puis fermée, puis rouverte aussitôt
+    await bl.ev(`$('#menuBtn').click(); $('#settingsBtn').click(); 0`);
+    await bl.ev(`closeModal(); $('#menuBtn').click(); 0`);
+    await bl.ev(`document.body.click(); 0`);
+  }
+  await sleep(2000);
+  await assert(await bl.ev(`window.__page`) === pageId && await bl.ev(stillBaro), 'fermer / rouvrir très vite 5 fois : Baro ne quitte pas sa page');
+  await assert(await wouldExit(), 'tout est fermé : un retour quitterait Baro (aucune garde en trop)');
+  await bl.ev(`openPhotoViewer('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', 'omar'); 0`);
+  await waitFor(bl, `history.state?.baroBack === 1`);
+  await pressBack();
+  await assert(await waitFor(bl, `!$('#photoViewer')`) && await bl.ev(`window.__page`) === pageId, 'et le bouton retour marche toujours normalement');
+
   for (const s of [sa, sb]) s.close();
   console.log('\nTOUT PASSE (bouton retour)');
   await cleanup();

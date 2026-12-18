@@ -82,16 +82,23 @@ function startPushService() {
   cert.sign(keys.privateKey, forge.md.sha256.create());
   const received = [];
   pushSrv = https.createServer({ key: forge.pki.privateKeyToPem(keys.privateKey), cert: forge.pki.certificateToPem(cert) }, (req, res) => {
-    req.resume();
-    req.on('end', () => { received.push({ path: req.url, urgency: req.headers.urgency, at: Date.now() }); res.writeHead(201); res.end(); });
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => { received.push({ path: req.url, urgency: req.headers.urgency, body: Buffer.concat(chunks), at: Date.now() }); res.writeHead(201); res.end(); });
   });
   return new Promise((r) => pushSrv.listen(PUSH_PORT, '127.0.0.1', () => r(received)));
 }
 // Un « abonnement » de navigateur avec de vraies clés (le serveur chiffre la notification avec)
+const phones = {}; // clés privées des faux téléphones, pour lire les notifications reçues
 function fakeSubscription(name) {
   const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
-  return { endpoint: `https://127.0.0.1:${PUSH_PORT}/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
+  const auth = crypto.randomBytes(16);
+  phones[name] = { ecdh, auth };
+  return { endpoint: `https://127.0.0.1:${PUSH_PORT}/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
 }
+// Déchiffre une notification comme le ferait le téléphone
+const ece = require(APP + '/node_modules/http_ece');
+const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', privateKey: phones[r.path.slice(1)].ecdh, authSecret: phones[r.path.slice(1)].auth }).toString());
 
 (async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'baro-pushbg-data-'));
@@ -169,6 +176,56 @@ function fakeSubscription(name) {
   await sleep(300);
   await say('Ordinateur fermé');
   await assert(await until(() => toOmar() === 6), 'ordinateur fermé, téléphone en arrière-plan : notification');
+
+  // ---- Boutons sous la notification : ↩️ Répondre et ✅ Marquer comme lu ----
+  const last = readPush(received.filter((r) => r.path === '/omar').at(-1));
+  await assert(last.title === 'lena' && last.tag === 'u:' + a.user.id, `la notification vient de lena (${last.title})`);
+  await assert(last.msg === true && typeof last.read === 'string', 'notification de message : avec les boutons ↩️ Répondre et ✅ Marquer comme lu');
+  const callPush = readPush(received.filter((r) => r.path === '/omar')[3]);
+  await assert(callPush.body.includes('Appel vidéo entrant') && !callPush.msg && !callPush.read, 'notification d\'appel : sans ces boutons');
+  // Le service worker affiche bien ces boutons
+  const swCode = fs.readFileSync(path.join(APP, 'public', 'sw.js'), 'utf8');
+  await assert(swCode.includes("action: 'reply'") && swCode.includes("action: 'read'") && swCode.includes('/api/notif-read'), 'le téléphone affiche les 2 boutons et sait marquer comme lu');
+
+  // ✅ Marquer comme lu, sans ouvrir Baro : lena voit « lu »
+  await bo.close(); browsers = browsers.filter((x) => x !== bo);
+  await sleep(300);
+  const unread = await call(sa, 'messages:get', { friendId: b.user.id });
+  await assert(unread.messages.filter((m) => m.from === a.user.id && !m.readAt).length > 0, 'avant : des messages de lena ne sont pas lus');
+  const seen = new Promise((res) => sa.once('messages:read', res));
+  const r = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: last.read }) });
+  await assert(r.ok, '✅ Marquer comme lu : accepté');
+  const ev = await Promise.race([seen, sleep(5000).then(() => null)]);
+  await assert(ev?.by === b.user.id, 'lena est prévenue en direct : ses messages sont lus (✓✓ bleus)');
+  const after = await call(sa, 'messages:get', { friendId: b.user.id });
+  await assert(after.messages.every((m) => m.from !== a.user.id || m.readAt), 'tous les messages de lena sont marqués lus');
+  await assert(toOmar() === 6, 'et omar n\'a pas eu besoin d\'ouvrir Baro (aucune connexion)');
+
+  // Jeton abîmé ou inventé : refusé
+  const bad = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: last.read.slice(0, -3) + 'abc' }) });
+  await assert(bad.status === 403, 'jeton modifié : refusé');
+  const forged = Buffer.from(`${b.user.id}|u:${a.user.id}|${Date.now() + 1e9}`).toString('base64url') + '.faux';
+  const bad2 = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: forged }) });
+  await assert(bad2.status === 403, 'jeton inventé (sans la signature du serveur) : refusé');
+
+  // ---- Groupe : bouton « Marquer comme lu » aussi ----
+  const g = await call(sa, 'group:create', { name: 'Famille', memberIds: [b.user.id] });
+  const gid = g.group?.id || g.id;
+  const n0 = toOmar();
+  await call(sa, 'message:send', { groupId: gid, text: 'Repas dimanche ?' });
+  const groupMsgPush = () => received.filter((x) => x.path === '/omar').slice(n0).map(readPush).find((p) => p.tag === 'g:' + gid && p.body.includes('Repas'));
+  await assert(await until(() => !!groupMsgPush()), 'message de groupe : notification');
+  const gp = groupMsgPush();
+  await assert(gp.msg && gp.read, 'avec les 2 boutons');
+  const gr = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: gp.read }) });
+  const gm = await call(sa, 'messages:get', { groupId: gid });
+  await assert(gr.ok && gm.messages.filter((m) => !m.system && m.from === a.user.id).every((m) => m.readBy.includes(b.user.id)), '✅ dans le groupe : lu par omar');
+
+  // ---- ↩️ Répondre : Baro s'ouvre sur la discussion, clavier prêt ----
+  const bo2 = await openBrowser();
+  await login(bo2, b.token);
+  await bo2.ev(`openFromUrl('/?c=u:${a.user.id}&reply=1'); 0`);
+  await assert(await waitFor(bo2, `state.active?.key === 'u:${a.user.id}' && document.activeElement === $('#msgInput')`), '↩️ Répondre : la discussion avec lena s\'ouvre, prête à écrire');
 
   sa.close();
   console.log('\nTOUT PASSE (notifications avec Baro en arrière-plan)');

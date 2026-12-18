@@ -67,15 +67,26 @@ self.addEventListener('push', (event) => {
       tag: data.tag, // une seule notification par conversation, remplacée à chaque nouveau message
       renotify: !!data.tag,
       icon: data.icon || undefined,
-      data: { url: data.url || '/' },
+      data: { url: data.url || '/', read: data.read },
+      // Message : deux boutons sous la notification
+      actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])] : [],
     }),
   );
 });
 
-// Clic sur une notification : ouvre Baro (ou le remet au premier plan) sur la bonne conversation
+// Clic sur une notification : ouvre Baro (ou le remet au premier plan) sur la bonne conversation.
+// « ↩️ Répondre » : pareil, avec le clavier prêt. « ✅ Marquer comme lu » : sans ouvrir Baro.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL(event.notification.data?.url || '/', self.location.origin).href;
+  if (event.action === 'read' && event.notification.data?.read) {
+    event.waitUntil(fetch('/api/notif-read', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: event.notification.data.read }),
+    }).catch(() => {}));
+    return;
+  }
+  const target = new URL(event.notification.data?.url || '/', self.location.origin);
+  if (event.action === 'reply') target.searchParams.set('reply', '1');
+  const url = target.href;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const win = windows.find((w) => new URL(w.url).origin === self.location.origin);

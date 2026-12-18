@@ -497,11 +497,11 @@ function deliverMessage(from, { g, to, text = '', image = null, kind, envelope, 
       // Une mention passe outre la sourdine
       .filter((i) => i !== from && !hasBlocked(i, from) && (!isMuted(i, 'g:' + g.id) || mentioned.includes(i)))
       .forEach((i) => pushTo(i, {
-        title: g.name, tag: 'g:' + g.id, url: '/?c=g:' + g.id, icon: g.photo,
+        title: g.name, tag: 'g:' + g.id, url: '/?c=g:' + g.id, icon: g.photo, msg: true,
         body: mentioned.includes(i) ? `📣 ${me.username} t'a mentionné` : `${me.username} : ${preview(message)}`,
       }));
   } else if (!isMuted(to, 'u:' + from)) {
-    pushTo(to, { title: me.username, body: preview(message), tag: 'u:' + from, url: '/?c=u:' + from, icon: me.avatar });
+    pushTo(to, { title: me.username, body: preview(message), tag: 'u:' + from, url: '/?c=u:' + from, icon: me.avatar, msg: true });
   }
   return message;
 }
@@ -887,10 +887,68 @@ function isWatching(userId) {
   for (const id of ids) if (io.sockets.sockets.get(id)?.visible !== false) return true;
   return false;
 }
-function pushTo(userId, { title, body, tag, url, icon }) {
+// ✅ « Marquer comme lu » depuis une notification, sans ouvrir Baro : la notification porte un jeton signé
+// qui ne permet qu'une chose : marquer CETTE discussion comme lue pour CETTE personne (valable 7 jours).
+const READ_KEY = crypto.createHash('sha256').update('baro-notif-read|' + vapid.privateKey).digest();
+const readSig = (data) => crypto.createHmac('sha256', READ_KEY).update(data).digest('base64url');
+function makeReadToken(userId, convKey) {
+  const data = `${userId}|${convKey}|${Date.now() + 7 * 24 * 3600e3}`;
+  return Buffer.from(data).toString('base64url') + '.' + readSig(data);
+}
+function checkReadToken(token) {
+  const [b64, sig] = String(token || '').split('.');
+  if (!b64 || !sig || sig.length > 100) return null;
+  const data = Buffer.from(b64, 'base64url').toString();
+  const good = Buffer.from(readSig(data)), given = Buffer.from(sig);
+  if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
+  const [userId, convKey, exp] = data.split('|');
+  return Number(exp) > Date.now() ? { userId, convKey } : null;
+}
+function markReadFor(uid, friendId) {
+  let changed = false;
+  db.messages.forEach((m) => {
+    if (m.from === friendId && m.to === uid && !m.readAt) {
+      m.readAt = Date.now();
+      changed = true;
+    }
+  });
+  if (changed) {
+    save();
+    toUsers(friendId, uid).emit('messages:read', { by: uid, peer: friendId, at: Date.now() });
+  }
+}
+function markGroupReadFor(uid, g) {
+  let changed = false;
+  const now = Date.now();
+  groupMessages(g, uid).forEach((m) => {
+    if (!m.system && m.from !== uid && !m.readBy.includes(uid)) {
+      m.readBy.push(uid);
+      m.readTimes = { ...(m.readTimes || {}), [uid]: now };
+      changed = true;
+    }
+  });
+  if (changed) {
+    save();
+    toUsers(...g.members).emit('messages:read', { by: uid, group: g.id, at: now });
+  }
+}
+app.post('/api/notif-read', (req, res) => {
+  const t = checkReadToken(req.body?.t);
+  const user = t && userById(t.userId);
+  if (!user || user.banned) return res.status(403).json({ error: 'Lien expiré' });
+  const [type, id] = [t.convKey.slice(0, 2), t.convKey.slice(2)];
+  if (type === 'u:' && areFriends(user.id, id)) markReadFor(user.id, id);
+  else if (type === 'g:' && isMember(groupById(id), user.id)) markGroupReadFor(user.id, groupById(id));
+  else return res.status(403).json({ error: 'Discussion introuvable' });
+  res.json({ ok: true });
+});
+
+// msg : notification de message → boutons « ↩️ Répondre » et « ✅ Marquer comme lu »
+function pushTo(userId, { title, body, tag, url, icon, msg }) {
   const user = userById(userId);
   if (!user || user.banned || isWatching(userId)) return;
-  const payload = JSON.stringify({ title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon });
+  const payload = JSON.stringify({ title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon,
+    ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}) });
   db.pushSubs
     .filter((s) => s.userId === userId)
     .forEach((s) => {
@@ -1070,19 +1128,7 @@ io.on('connection', (socket) => {
   });
 
   // --- Messages ---
-  function markRead(friendId) {
-    let changed = false;
-    db.messages.forEach((m) => {
-      if (m.from === friendId && m.to === uid && !m.readAt) {
-        m.readAt = Date.now();
-        changed = true;
-      }
-    });
-    if (changed) {
-      save();
-      toUsers(friendId, uid).emit('messages:read', { by: uid, peer: friendId, at: Date.now() });
-    }
-  }
+  const markRead = (friendId) => markReadFor(uid, friendId);
 
   const requireGroup = (id) => {
     const g = groupById(id);
@@ -1096,21 +1142,7 @@ io.on('connection', (socket) => {
   };
 
   // readBy : qui a lu ; readTimes : quand (pour « Infos du message » ; absent pour les messages lus avant cette version)
-  function markGroupRead(g) {
-    let changed = false;
-    const now = Date.now();
-    groupMessages(g, uid).forEach((m) => {
-      if (!m.system && m.from !== uid && !m.readBy.includes(uid)) {
-        m.readBy.push(uid);
-        m.readTimes = { ...(m.readTimes || {}), [uid]: now };
-        changed = true;
-      }
-    });
-    if (changed) {
-      save();
-      toUsers(...g.members).emit('messages:read', { by: uid, group: g.id, at: now });
-    }
-  }
+  const markGroupRead = (g) => markGroupReadFor(uid, g);
 
   on('messages:get', ({ friendId, groupId }) => {
     if (groupId) {

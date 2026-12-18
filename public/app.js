@@ -6267,7 +6267,9 @@ function openFromUrl(url) {
   if (tab) document.querySelector(`.tabs button[data-tab="${tab}"]`)?.click();
   if (key && convByKey(key)) {
     document.querySelector('.tabs button[data-tab="chats"]').click();
-    openChat(key);
+    const opening = openChat(key);
+    // « ↩️ Répondre » depuis la notification : clavier prêt dans la discussion
+    if (params.get('reply')) Promise.resolve(opening).then(() => { if (state.active?.key === key) $('#msgInput').focus(); });
   }
 }
 navigator.serviceWorker?.addEventListener('message', (e) => {
@@ -6413,7 +6415,12 @@ const BACK_LAYERS = [
 const backLayer = () => (state.me && !$('#app').classList.contains('hidden') && !visible('lockScreen') ? BACK_LAYERS.find(([open]) => open()) : null);
 let backGuard = false; // une entrée « garde » est en haut de l'historique
 let backSkip = 0; // retours lancés par nous (pour retirer une garde devenue inutile)
+let backSkipTimer = null;
 function syncBackGuard() {
+  // Un retour lancé par nous est en route (history.back() est asynchrone) : on attend qu'il soit fini.
+  // Sinon, fermer puis rouvrir très vite (onglet puis photo…) mélangeait les entrées, et une fermeture
+  // suivante pouvait reculer d'un cran de trop : Baro quittait sa propre page.
+  if (backSkip) return;
   const open = !!backLayer();
   if (open && !backGuard) {
     history.pushState({ baroBack: 1 }, '');
@@ -6422,10 +6429,18 @@ function syncBackGuard() {
     backGuard = false;
     backSkip++;
     history.back(); // plus rien d'ouvert : le prochain retour quittera Baro
+    // (sécurité : si le navigateur ne signale jamais ce retour, on ne reste pas bloqué)
+    clearTimeout(backSkipTimer);
+    backSkipTimer = setTimeout(() => { if (backSkip) { backSkip = 0; syncBackGuard(); } }, 1500);
   }
 }
 window.addEventListener('popstate', () => {
-  if (backSkip) { backSkip--; return; }
+  if (backSkip) {
+    backSkip--;
+    clearTimeout(backSkipTimer);
+    syncBackGuard(); // quelque chose a pu s'ouvrir pendant ce retour : on remet la garde
+    return;
+  }
   backGuard = false; // la garde vient d'être consommée par le bouton retour
   const layer = backLayer();
   if (layer) layer[1]();
