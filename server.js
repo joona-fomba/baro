@@ -1835,6 +1835,7 @@ io.on('connection', (socket) => {
     limit('call');
     let c = calls.get(g.id);
     if (c?.participants.has(uid)) throw new Error('Tu es déjà dans cet appel (peut-être sur un autre appareil)');
+    if (c?.kicked?.has(uid)) throw new Error("🚪 Un administrateur t'a retiré de cet appel : tu pourras rejoindre le prochain");
     if (c && c.participants.size >= MAX_CALL) throw new Error(`Appel complet : ${MAX_CALL} personnes maximum`);
     const others = c ? [...c.participants.keys()] : [];
     if (!c) {
@@ -1934,6 +1935,30 @@ io.on('connection', (socket) => {
     io.to(c.participants.get(userId)).emit('gcall:admin', { groupId, by: uid, action: 'hand' });
     emitCallState(g);
     return {};
+  });
+  // 🚪 Retirer quelqu'un de l'appel (il reste dans le groupe ; il ne peut pas revenir dans CET appel)
+  on('gcall:kick', ({ groupId, userId }) => {
+    const { c, g } = callAdminTarget(groupId, userId);
+    if (g.admins.includes(userId)) throw new Error('Impossible de retirer un autre administrateur');
+    if (!c.kicked) c.kicked = new Set();
+    c.kicked.add(userId);
+    io.to(c.participants.get(userId)).emit('gcall:admin', { groupId, by: uid, action: 'kick' });
+    leaveCall(groupId, userId);
+    const m = addSystemMessage(g, uid, `🚪 ${uname(uid)} a retiré ${uname(userId)} de l'appel`);
+    save();
+    toUsers(...g.members).emit('message:new', m);
+    return {};
+  });
+  // 🔇 Tout le monde en sourdine (sauf moi) : chacun est prévenu et peut rallumer son micro
+  on('gcall:muteAll', ({ groupId }) => {
+    const c = calls.get(groupId);
+    const g = groupById(groupId);
+    if (!c || !g || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    if (!g.admins.includes(uid)) throw new Error('Seuls les administrateurs du groupe peuvent faire ça');
+    limit('signal');
+    let count = 0;
+    for (const [id, sid] of c.participants) if (id !== uid) { io.to(sid).emit('gcall:admin', { groupId, by: uid, action: 'mute', all: true }); count++; }
+    return { count };
   });
   // 🔇 Couper le micro de quelqu'un (son appli le coupe ; il peut le rallumer lui-même)
   on('gcall:muteUser', ({ groupId, userId }) => {

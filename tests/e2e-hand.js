@@ -185,6 +185,52 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(/inconnue/.test(bad.error || ''), 'réaction inventée : refusée');
   await call(s3, 'gcall:leave', { groupId: gid });
   s3.close();
+
+  // ==================== 🔇 Tout le monde en sourdine ====================
+  await assert(await bl.ev(shown('#gcAdminBtn')) && !(await bo.ev(shown('#gcAdminBtn'))), 'bouton 👑 en haut de l\'appel : pour lena (admin) seulement');
+  await bl.ev(`$('#gcAdminBtn').click(); 0`);
+  await assert(await waitFor(bl, `$('#modal #admMuteAll')?.textContent === '🔇 Tout le monde en sourdine'`), '👑 : « 🔇 Tout le monde en sourdine »');
+  await shot(bl, 'hand-admin-menu.png');
+  await bl.ev(`$('#modal #admMuteAll').click(); 0`);
+  await assert(await waitFor(bo, `gc.stream.getAudioTracks()[0].enabled === false && $('#toast').textContent.includes('lena (admin) a mis tout le monde en sourdine')`), 'omar : micro coupé, « lena (admin) a mis tout le monde en sourdine »');
+  await assert(await bl.ev(`gc.stream.getAudioTracks()[0].enabled === true`), 'le micro de lena reste allumé');
+  await assert(await waitFor(bl, `$('#toast').textContent.includes('🔇 1 personne en sourdine')`), 'lena : « 🔇 1 personne en sourdine »');
+  await bo.ev(`$('#gcMic').click(); 0`);
+  await assert(await waitFor(bo, `gc.stream.getAudioTracks()[0].enabled === true`), 'omar peut rallumer son micro pour parler');
+  const nm2 = await call(await sock(b.token), 'gcall:muteAll', { groupId: gid });
+  await assert(!!nm2.error, 'omar (pas admin) ne peut pas mettre tout le monde en sourdine');
+
+  // ==================== 🚪 Retirer quelqu'un de l'appel ====================
+  const until = async (fn, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if (fn()) return true; await sleep(100); } return false; };
+  const s4 = await sock(c.token);
+  let kicked = null;
+  s4.on('gcall:admin', (x) => { kicked = x; });
+  await call(s4, 'gcall:join', { groupId: gid, audio: false });
+  await bl.ev(`addTile('${c.user.id}', null); 0`);
+  await bl.ev(`window.confirm = () => true; ${tileSel(c.user.id)}.querySelector('.tile-admin').click(); 0`);
+  await assert(await waitFor(bl, `$('#modal #admKick')?.textContent === "🚪 Retirer de l'appel"`), "⋯ sur la vignette de sami : « 🚪 Retirer de l'appel »");
+  await bl.ev(`$('#modal #admKick').click(); 0`);
+  await assert(await until(() => kicked?.action === 'kick'), 'sami est retiré (et prévenu)');
+  await assert(await waitFor(bl, `!${tileSel(c.user.id)}`), 'sa vignette disparaît chez lena');
+  const back = await call(s4, 'gcall:join', { groupId: gid, audio: false });
+  await assert(/retiré de cet appel/.test(back.error || ''), `il ne peut pas revenir dans cet appel : « ${back.error} »`);
+  await assert(await bl.ev(`!!group('${gid}').members.find((m) => m.id === '${c.user.id}')`), 'mais il reste dans le groupe');
+  await assert(await waitFor(bl, `state.messages.some((m) => m.system && m.text === "🚪 lena a retiré sami de l'appel")`), 'message dans le groupe : « 🚪 lena a retiré sami de l\'appel »');
+  s4.close();
+  // omar (dans un vrai navigateur) retiré à son tour : son appel se ferme
+  await bl.ev(`${tileSel(b.user.id)}.querySelector('.tile-admin').click(); 0`);
+  await waitFor(bl, `!!$('#modal #admKick')`);
+  await bl.ev(`$('#modal #admKick').click(); 0`);
+  await assert(await waitFor(bo, `!gc.groupId && $('#groupCall').classList.contains('hidden') && $('#toast').textContent.includes("lena (admin) t'a retiré de l'appel")`), "chez omar : l'appel se ferme, « 🚪 lena (admin) t'a retiré de l'appel »");
+  await bo.ev(`joinGroupCall('${gid}'); 0`);
+  await assert(await waitFor(bo, `$('#toast').textContent.includes("t'a retiré de cet appel") && !gc.groupId`), 'il essaie de revenir : refusé, avec l\'explication');
+  await bl.ev(`$('#gcLeave').click(); 0`);
+  await sleep(500);
+  // L'appel est fini : le suivant est ouvert à tout le monde
+  await bo.ev(`joinGroupCall('${gid}'); 0`);
+  await assert(await waitFor(bo, `gc.groupId === '${gid}'`, 15000), 'nouvel appel : omar peut y entrer');
+  await bl.ev(`joinGroupCall('${gid}'); 0`);
+  await assert(await waitFor(bl, `[...gc.peers.values()].some((p) => p.pc.connectionState === 'connected')`, 20000), 'lena le rejoint');
   // omar lève la main puis quitte : tout se remet à zéro chez lui
   await bo.ev(`$('#gcHand').click(); 0`);
   await waitFor(bl, `${badge(b.user.id)} === '✋'`);

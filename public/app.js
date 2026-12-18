@@ -7013,6 +7013,7 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.recording = [];
   gc.hands = [];
   gc.micOff = [];
+  $('#gcAdminBtn').classList.add('hidden');
   $('#gcReactBar').classList.add('hidden');
   $('#gcReact').classList.remove('hand-on');
   document.querySelectorAll('.react-float').forEach((x) => x.remove());
@@ -7163,20 +7164,43 @@ function openTileAdmin(id) {
     }
   };
   const hand = (gc.hands || []).includes(id), muted = (gc.micOff || []).includes(id);
+  const otherAdmin = g.admins.includes(id); // (on ne retire pas un autre administrateur)
   modalRender = null;
   showModal(`👑 ${name}`, [h('div', { class: 'settings-list' },
     hand ? h('button', { type: 'button', id: 'admLowerHand', onclick: act('gcall:lowerHand', `✋ Main de ${name} baissée`) }, '✋ Baisser sa main') : null,
-    !muted ? h('button', { type: 'button', id: 'admMute', onclick: act('gcall:muteUser', `🔇 Micro de ${name} coupé`) }, '🔇 Couper son micro') : null),
-  !hand && muted ? h('p', { class: 'placeholder', id: 'admNothing' }, `Sa main est baissée et son micro déjà coupé.`) : null,
+    !muted ? h('button', { type: 'button', id: 'admMute', onclick: act('gcall:muteUser', `🔇 Micro de ${name} coupé`) }, '🔇 Couper son micro') : null,
+    !otherAdmin ? h('button', { type: 'button', id: 'admKick', class: 'danger', onclick: () => confirm(`Retirer ${name} de l'appel ?\n\n${name} reste dans le groupe, mais ne pourra pas revenir dans cet appel.`) && act('gcall:kick', `🚪 ${name} a été retiré(e) de l'appel`)() }, "🚪 Retirer de l'appel") : null),
+  !hand && muted && otherAdmin ? h('p', { class: 'placeholder', id: 'admNothing' }, `Sa main est baissée et son micro déjà coupé.`) : null,
   h('p', { class: 'muted', style: 'font-size:13px;margin:10px 4px 0' }, 'Cette personne est prévenue, et peut rallumer son micro quand elle veut.')]);
 }
+// 👑 Menu de l'administrateur pour tout l'appel
+function openGcAdminMenu() {
+  if (!gc.groupId || !isGcAdmin()) return;
+  modalRender = null;
+  showModal('👑 Appel de groupe', [h('div', { class: 'settings-list' },
+    h('button', { type: 'button', id: 'admMuteAll', onclick: async () => {
+      try {
+        const { count } = await emit('gcall:muteAll', { groupId: gc.groupId });
+        closeModal();
+        toast(count ? `🔇 ${count} personne${count > 1 ? 's' : ''} en sourdine` : 'Personne d\'autre dans l\'appel');
+      } catch (e) {
+        toast(e.message);
+      }
+    } }, '🔇 Tout le monde en sourdine')),
+  h('p', { class: 'muted', style: 'font-size:13px;margin:10px 4px 0' },
+    'Coupe le micro de tous les autres participants (pas le tien). Chacun est prévenu et peut rallumer son micro pour parler.'),
+  h('p', { class: 'muted', style: 'font-size:13px;margin:6px 4px 0' }, "Pour une seule personne (micro, main levée, la retirer de l'appel) : bouton ⋯ sur sa vignette.")]);
+}
+$('#gcAdminBtn').onclick = openGcAdminMenu;
 // Ce qu'un administrateur vient de faire sur moi
-function onGcAdmin({ groupId, by, action }) {
+function onGcAdmin({ groupId, by, action, all }) {
   if (groupId !== gc.groupId) return;
   const who = memberName(group(groupId) || {}, by);
-  if (action === 'mute') {
+  if (action === 'kick') {
+    leaveGroupCall(false, `🚪 ${who} (admin) t'a retiré de l'appel`);
+  } else if (action === 'mute') {
     setGcMic(false);
-    toast(`🔇 ${who} (admin) a coupé ton micro · touche 🎙 pour le rallumer`);
+    toast(all ? `🔇 ${who} (admin) a mis tout le monde en sourdine · touche 🎙 pour parler` : `🔇 ${who} (admin) a coupé ton micro · touche 🎙 pour le rallumer`);
   } else if (action === 'hand') {
     toast(`✋ ${who} (admin) a baissé ta main`);
   }
@@ -7207,6 +7231,7 @@ function renderHands() {
     if (!badge) { badge = h('div', { class: 'tile-hand' }); tile.append(badge); }
     badge.textContent = hands.length > 1 ? `✋ ${i + 1}` : '✋';
   }
+  $('#gcAdminBtn').classList.toggle('hidden', !gc.groupId || !isGcAdmin()); // 👑
   const mine = hands.includes(state.me?.id);
   $('#gcHand').classList.toggle('hand-on', mine);
   $('#gcHand').title = mine ? 'Baisser la main' : 'Lever la main';
