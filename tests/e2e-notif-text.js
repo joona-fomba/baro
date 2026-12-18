@@ -190,6 +190,16 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await bo.ev(`$('#notifBtn').click(); 0`);
   await assert(await waitFor(bo, `$('#modalCard h2')?.textContent === '🔔 Notifications' && $('#notifPreview').checked && !$('#notifDnd').checked`), '⚙️ Paramètres → 🔔 Notifications : texte affiché, « Ne pas déranger » éteint au départ');
   await assert(await bo.ev(`$('#notifFrom').value === '22:00' && $('#notifTo').value === '07:00' && $('.dnd-hours').classList.contains('off')`), 'horaires proposés : de 22:00 à 07:00');
+  // 📨 Tester (notifications activées sur ce téléphone)
+  // (le téléphone d'omar est abonné côté serveur ; ce navigateur de test, lui, n'a pas la permission)
+  await bo.ev(`pushOn = true; closeModal(); openNotifSettings(); 0`);
+  await assert(await waitFor(bo, `!!$('#notifTest')`), 'bouton « 📨 Tester : m\'envoyer une notification »');
+  const nTest = pushes().length;
+  await bo.ev(`$('#notifTest').click(); 0`);
+  await assert(await waitFor(bo, `$('#notifTestInfo')?.textContent.includes('Ferme Baro maintenant')`), 'il explique : « Ferme Baro maintenant… »');
+  await assert(await until(() => pushes().length > nTest, 15000) && readPush(pushes().at(-1)).body.startsWith('✅ Ça marche'), 'et la notification « ✅ Ça marche ! » arrive sur le téléphone');
+  await bo.ev(`closeModal(); $('#settingsBtn').click(); $('#notifBtn').click(); 0`);
+  await waitFor(bo, `!!$('#notifFrom')`);
 
   // 👀 décoché : la notification reste neutre
   await bo.ev(`$('#notifPreview').click(); $('#notifSave').click(); 0`);

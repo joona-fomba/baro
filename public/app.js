@@ -3913,7 +3913,22 @@ function openNotifSettings() {
       h('div', { class: 'muted' }, 'Pendant ces heures, les notifications arrivent sans son ni vibration : tu les vois en prenant ton téléphone.'))),
     hours,
     pushOn || !pushSupported ? null : h('p', { class: 'muted note' }, '⚠️ Les notifications ne sont pas activées sur ce téléphone : touche « 🔔 Activer » en haut de Baro.'),
+    pushOn ? h('button', { type: 'button', id: 'notifTest', class: 'small-btn', style: 'margin-top:12px', onclick: testPush }, "📨 Tester : m'envoyer une notification") : null,
   ], [h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'Annuler'), save]);
+}
+
+// 📨 Le serveur envoie une notification dans quelques secondes : on ferme Baro et on vérifie qu'elle arrive
+async function testPush() {
+  try {
+    const { wait } = await emit('push:test');
+    modalRender = null;
+    showModal('📨 Notification de test', [
+      h('p', { id: 'notifTestInfo' }, `Ferme Baro maintenant (bouton d'accueil du téléphone). Dans ${wait} secondes, la notification « ✅ Ça marche ! » doit arriver.`),
+      h('p', { class: 'muted', style: 'font-size:13px' }, 'Rien ne s\'affiche ? Sur le téléphone : Paramètres → Applications → Baro → Notifications : autorisées. Puis Batterie : « Sans restriction » (sinon Android endort Baro).')],
+    h('button', { type: 'button', class: 'primary', onclick: closeModal }, 'OK'));
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 // Notification quand Baro est ouvert mais en arrière-plan.

@@ -1049,9 +1049,11 @@ function unreadCounts(uid) {
   const total = Object.entries(byKey).reduce((sum, [k, n]) => sum + (isMuted(uid, k) ? 0 : n), 0);
   return { total, byKey };
 }
-function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call, callback }) {
+const PUSH_TEST_DELAY = Number(process.env.PUSH_TEST_DELAY_MS) || 10000;
+// force : même si Baro est à l'écran (📨 notification de test)
+function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call, callback, force }) {
   const user = userById(userId);
-  if (!user || user.banned || isWatching(userId)) return;
+  if (!user || user.banned || (!force && isWatching(userId))) return;
   const base = { title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon, to: userId, ...(call ? { call: true } : {}),
     ...(callback ? { cb: callback } : {}),
     ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}),
@@ -1551,6 +1553,14 @@ io.on('connection', (socket) => {
     return { archived: list };
   });
 
+  // 📨 Notification de test : envoyée quelques secondes plus tard (le temps de fermer Baro),
+  // pour vérifier que le téléphone reçoit bien les messages quand Baro est fermé
+  on('push:test', () => {
+    if (!db.pushSubs.some((x) => x.userId === uid)) throw new Error("Les notifications ne sont pas activées sur ce téléphone : touche d'abord « 🔔 Activer »");
+    limit('profile');
+    setTimeout(() => pushTo(uid, { title: 'Baro', body: '✅ Ça marche ! Baro peut te prévenir même quand il est fermé.', tag: 'test', url: '/', force: true }), PUSH_TEST_DELAY);
+    return { wait: Math.round(PUSH_TEST_DELAY / 1000) };
+  });
   // 🗑️ Retirer une discussion (pour moi seulement) : ses messages sont masqués pour moi et elle quitte
   // la liste jusqu'au prochain message. L'autre personne (ou le groupe) garde tout.
   on('conv:remove', ({ friendId, groupId }) => {

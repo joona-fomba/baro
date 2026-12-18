@@ -103,7 +103,7 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
 (async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'baro-pushbg-data-'));
   const received = await startPushService();
-  const env = { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, HTTPS: '0', ANTISPAM_SCALE: '1000', NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+  const env = { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, HTTPS: '0', ANTISPAM_SCALE: '1000', NODE_TLS_REJECT_UNAUTHORIZED: '0', PUSH_TEST_DELAY_MS: '600' };
   for (const k of ['PUBLIC_URL', 'INVITE_CODE', 'ADMINS', 'TURN_URLS', 'TURN_SECRET', 'TERMS_REQUIRED']) delete env[k];
   srv = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   srv.out = ''; srv.stdout.on('data', (d) => (srv.out += d)); srv.stderr.on('data', (d) => (srv.out += d));
@@ -230,6 +230,17 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await bo2.ev(`openFromUrl('/?c=u:${a.user.id}&reply=1'); 0`);
   await assert(await waitFor(bo2, `state.active?.key === 'u:${a.user.id}' && document.activeElement === $('#msgInput')`), '↩️ Répondre : la discussion avec lena s\'ouvre, prête à écrire');
 
+  // ---- 📨 Notification de test (Paramètres → 🔔 Notifications) : arrive même si Baro est à l'écran ----
+  const sb3 = await sock(b.token);
+  const n1 = toOmar();
+  const t = await call(sb3, 'push:test');
+  await assert(t.wait === 1 && !t.error, 'omar demande une notification de test');
+  await assert(await until(() => toOmar() === n1 + 1, 5000), 'elle arrive quelques secondes plus tard (même avec Baro ouvert)');
+  const tp = readPush(received.filter((x) => x.path === '/omar').at(-1));
+  await assert(tp.title === 'Baro' && tp.body.startsWith('✅ Ça marche'), `« ${tp.body} »`);
+  sb3.close();
+  const tl = await call(sa, 'push:test');
+  await assert(/pas activées/.test(tl.error || ''), `lena (pas abonnée) : « ${tl.error} »`);
   sa.close();
   console.log('\nTOUT PASSE (notifications avec Baro en arrière-plan)');
   await cleanup();
