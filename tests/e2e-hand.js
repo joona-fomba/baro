@@ -166,6 +166,25 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(/administrateurs/.test(nh.error || ''), 'ni baisser la main des autres');
   await call(s2, 'gcall:leave', { groupId: gid });
   s2.close();
+  // ==================== 😂 Réactions ====================
+  await assert(await bo.ev(shown('#gcReact')) && await bo.ev(`$('#gcReactBar').classList.contains('hidden')`), 'bouton 😊 « Réagir »');
+  await bo.ev(`$('#gcReact').click(); 0`);
+  await assert(await waitFor(bo, `!$('#gcReactBar').classList.contains('hidden') && [...document.querySelectorAll('#gcReactBar [data-react]')].map((x) => x.textContent).join('') === '👍❤️😂😮👏🎉'`), 'il ouvre 👍 ❤️ 😂 😮 👏 🎉');
+  await bo.ev(`document.querySelector('#gcReactBar [data-react="😂"]').click(); 0`);
+  await assert(await waitFor(bo, `[...document.querySelectorAll('.react-float')].some((x) => x.textContent === '😂Toi')`, 2000), 'omar touche 😂 : elle s\'envole chez lui (« Toi »)');
+  await assert(await waitFor(bl, `[...document.querySelectorAll('.react-float[data-from="${b.user.id}"]')].some((x) => x.textContent === '😂omar')`, 3000), 'et chez lena, depuis la vignette d\'omar (« omar »)');
+  await shot(bl, 'hand-reaction.png');
+  await assert(await waitFor(bl, `!document.querySelector('.react-float')`, 5000), 'elle disparaît toute seule après quelques secondes');
+  await bo.ev(`$('#gcReact').click(); 0`);
+  await assert(await bo.ev(`$('#gcReactBar').classList.contains('hidden')`), '😊 encore : la barre se referme');
+  const s3 = await sock(c.token);
+  const rx = await call(s3, 'gcall:react', { groupId: gid, emoji: '😂' });
+  await assert(/pas dans cet appel/.test(rx.error || ''), 'hors de l\'appel : pas de réaction');
+  await call(s3, 'gcall:join', { groupId: gid, audio: false });
+  const bad = await call(s3, 'gcall:react', { groupId: gid, emoji: '<b>' });
+  await assert(/inconnue/.test(bad.error || ''), 'réaction inventée : refusée');
+  await call(s3, 'gcall:leave', { groupId: gid });
+  s3.close();
   // omar lève la main puis quitte : tout se remet à zéro chez lui
   await bo.ev(`$('#gcHand').click(); 0`);
   await waitFor(bl, `${badge(b.user.id)} === '✋'`);

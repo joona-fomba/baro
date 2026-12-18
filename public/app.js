@@ -910,7 +910,8 @@ function connect() {
   socket.on('gcall:ring', ({ groupId, from, audio }) => {
     if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from, audio);
   });
-  socket.on('gcall:admin', onGcAdmin); // 👑 un admin a coupé mon micro / baissé ma main
+  socket.on('gcall:admin', onGcAdmin);
+  socket.on('gcall:react', ({ groupId, from, emoji }) => { if (groupId === gc.groupId) showCallReaction(from, emoji); }); // 😂 // 👑 un admin a coupé mon micro / baissé ma main
   socket.on('gcall:state', ({ groupId, participants, audio, recording = [], hands = [], micOff = [] }) => {
     const g = group(groupId);
     if (g) {
@@ -7012,6 +7013,9 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.recording = [];
   gc.hands = [];
   gc.micOff = [];
+  $('#gcReactBar').classList.add('hidden');
+  $('#gcReact').classList.remove('hand-on');
+  document.querySelectorAll('.react-float').forEach((x) => x.remove());
   $('#gcHand').classList.remove('hand-on');
   $('#gcRec').classList.add('hidden');
   renderRecBadges();
@@ -7218,6 +7222,37 @@ function onHands(hands = []) {
   gc.hands = hands;
   renderHands();
 }
+// 😂 Réactions : un emoji qui s'envole depuis la vignette de celui qui réagit, chez tout le monde
+const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
+function showCallReaction(from, emoji) {
+  if (!gc.groupId) return;
+  const tile = $('#gcallGrid').querySelector(`[data-id="${from}"]`);
+  const r = (tile || $('#gcallGrid')).getBoundingClientRect();
+  const name = from === state.me.id ? 'Toi' : memberName(group(gc.groupId) || {}, from);
+  const x = r.left + r.width * (0.3 + Math.random() * 0.4); // (un peu au hasard : plusieurs réactions ne se cachent pas)
+  const el = h('div', { class: 'react-float', 'data-from': from, style: `left:${Math.round(x)}px;top:${Math.round(r.top + r.height * 0.6)}px` }, emoji, h('small', {}, name));
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2900);
+}
+function renderReactBar() {
+  $('#gcReactBar').replaceChildren(...CALL_REACTIONS.map((e) => h('button', { type: 'button', 'data-react': e, title: 'Réagir ' + e, onclick: () => sendCallReaction(e) }, e)));
+}
+async function sendCallReaction(emoji) {
+  if (!gc.groupId) return;
+  showCallReaction(state.me.id, emoji); // tout de suite chez moi
+  try {
+    await emit('gcall:react', { groupId: gc.groupId, emoji });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+$('#gcReact').onclick = () => {
+  const bar = $('#gcReactBar');
+  if (bar.classList.contains('hidden')) renderReactBar();
+  bar.classList.toggle('hidden');
+  $('#gcReact').classList.toggle('hand-on', !bar.classList.contains('hidden'));
+};
+
 $('#gcHand').onclick = async () => {
   if (!gc.groupId) return;
   const up = !(gc.hands || []).includes(state.me.id);

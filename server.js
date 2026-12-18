@@ -1894,6 +1894,16 @@ io.on('connection', (socket) => {
     emitCallState(g);
     return {};
   });
+  // 😂 Réaction pendant un appel de groupe : elle s'envole sur l'écran de tous les participants
+  const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
+  on('gcall:react', ({ groupId, emoji }) => {
+    const c = calls.get(groupId);
+    if (!c || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    if (!CALL_REACTIONS.includes(emoji)) throw new Error('Réaction inconnue');
+    if (!allowed('signal')) throw new Error('Doucement !');
+    for (const [id, sid] of c.participants) if (id !== uid) io.to(sid).emit('gcall:react', { groupId, from: uid, emoji });
+    return {};
+  });
   // 🔇 Mon micro est coupé / rallumé (tout le monde voit 🔇 sur ma vignette)
   on('gcall:mic', ({ groupId, on: micOn }) => {
     const c = calls.get(groupId);
