@@ -141,10 +141,18 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await bo.ev(`$('#toVideoBtn').click(); 0`);
   await assert(await waitFor(bl, `$('#remoteVideo').videoWidth > 0 && $('#callInfo').classList.contains('hidden')`, 15000), 'omar touche 📹 : lena voit sa vidéo aussi');
   await assert(await bo.ev(`!$('#callOverlay').classList.contains('no-local-video') && $('#toVideoBtn').classList.contains('hidden')`), 'appel vidéo complet');
+  // 📶 Qualité de la connexion
+  await assert(await waitFor(bl, `$('#callQuality').textContent === '🟢 Bonne connexion' && !$('#callQuality').classList.contains('hidden')`, 10000), `📶 pastille « ${await bl.ev(`$('#callQuality').textContent`)} » (mesurée : ${await bl.ev(`$('#callQuality').title`)})`);
+  await assert(await bl.ev(`qualityLevel({ rtt: 0.1, loss: 0 }) === 'good' && qualityLevel({ rtt: 0.5, loss: 0.05 }) === 'fair' && qualityLevel({ rtt: 1.2, loss: 0 }) === 'poor' && qualityLevel({ rtt: 0.1, loss: 0.2 }) === 'poor'`), 'bonne / moyenne / faible selon le temps de réponse et les pertes');
+  await bl.ev(`clearInterval(call.qTimer); showCallQuality('poor', { rtt: 1.2, loss: 0.15 }); showCallQuality('poor', { rtt: 1.2, loss: 0.15 }); 0`);
+  await assert(await bl.ev(`$('#callQuality').textContent === '🔴 Connexion faible' && $('#callQuality').classList.contains('q-poor')`), 'connexion faible : pastille rouge');
+  await assert(await bl.ev(`$('#toast').textContent.includes('coupe ta caméra')`), 'et le conseil « coupe ta caméra (📷) pour garder un bon son »');
+  await shot(bl, 'cmore-qualite-faible.png');
   await assert(await bl.ev(`call.pc.connectionState === 'connected' && $('#remoteVideo').srcObject.getAudioTracks().length === 1`), 'le son continue (même appel, pas de coupure)');
   await shot(bl, 'cmore-video-deux-cotes.png');
   await bl.ev(`$('#hangupBtn').click(); 0`);
   await waitFor(bo, overlayClosed);
+  await assert(await bl.ev(`$('#callQuality').classList.contains('hidden')`), 'raccroché : plus de pastille 📶');
   await assert(await waitFor(bl, `callLog[0]?.audio === false && callLog[0].status === 'done'`), 'historique : l\'appel compte comme 📹 vidéo');
 
   // ==================== 🗓️ En réunion ====================

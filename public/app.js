@@ -6211,6 +6211,9 @@ function createPeer(cfg) {
       refreshCallLayout();
       showSpeakerBtn($('#speakerBtn'));
       $('#recBtn').classList.toggle('hidden', !canRecordCall()); // ⏺️
+      clearInterval(call.qTimer);
+      call.qTimer = setInterval(updateCallQuality, 2000); // 📶
+      updateCallQuality();
       if (call.autoRec) { call.autoRec = false; startCallRec('call'); } // « Appel vidéo enregistré »
     }
   };
@@ -6447,10 +6450,12 @@ function endCall(notifyPeer, message, type = 'end') {
   stopRingtone();
   clearTimeout(call.ringTimer);
   clearInterval(call.clock);
+  clearInterval(call.qTimer);
   call.pc?.close();
   call.stream?.getTracks().forEach((t) => t.stop());
   Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null,
-    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false });
+    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false, qPrev: null, qPoor: 0, qWarned: false });
+  $('#callQuality').classList.add('hidden');
   $('#recBtn').classList.add('hidden');
   renderRecBadges();
   $('#remoteVideo').srcObject = null;
@@ -6475,6 +6480,69 @@ $('#toggleCam').onclick = () => {
   $('#toggleCam').classList.toggle('off', !t.enabled);
 };
 $('#flipCam').onclick = () => switchCamera(call.stream, call.pc ? [call.pc] : [], [$('#localVideo')]);
+
+// ---------- 📶 Qualité de la connexion pendant un appel ----------
+// Mesurée par le navigateur (getStats) : temps de réponse (aller-retour) et paquets perdus depuis la mesure d'avant
+const QUALITY = {
+  good: { icon: '🟢', label: 'Bonne connexion' },
+  fair: { icon: '🟡', label: 'Connexion moyenne' },
+  poor: { icon: '🔴', label: 'Connexion faible' },
+};
+async function measureQuality(pc, prev) {
+  const stats = await pc.getStats();
+  let rtt = null, lost = 0, recv = 0;
+  stats.forEach((r) => {
+    if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated && typeof r.currentRoundTripTime === 'number') rtt = r.currentRoundTripTime;
+    if (r.type === 'inbound-rtp') { lost += Math.max(0, r.packetsLost || 0); recv += r.packetsReceived || 0; }
+  });
+  const dl = lost - (prev?.lost || 0), dr = recv - (prev?.recv || 0);
+  return { rtt, loss: dl + dr > 0 ? Math.max(0, dl) / (dl + dr) : 0, lost, recv };
+}
+// rtt en secondes, loss entre 0 et 1
+const qualityLevel = ({ rtt, loss }) => (rtt == null ? null : rtt < 0.3 && loss < 0.03 ? 'good' : rtt < 0.7 && loss < 0.1 ? 'fair' : 'poor');
+const qualityDetail = (m) => `Temps de réponse : ${Math.round((m.rtt || 0) * 1000)} ms · pertes : ${Math.round(m.loss * 100)} %`;
+
+// Appel à deux : pastille en bas de l'écran ; conseil si la connexion reste faible en vidéo
+function showCallQuality(level, m) {
+  const el = $('#callQuality');
+  if (!level) return el.classList.add('hidden');
+  el.className = 'call-quality q-' + level;
+  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}`;
+  el.title = m ? qualityDetail(m) : '';
+  call.qPoor = level === 'poor' ? (call.qPoor || 0) + 1 : 0;
+  const camOn = call.stream?.getVideoTracks().some((t) => t.enabled);
+  if (call.qPoor >= 2 && camOn && !call.qWarned) {
+    call.qWarned = true;
+    toast('📶 Connexion faible : coupe ta caméra (📷) pour garder un bon son');
+  }
+}
+async function updateCallQuality() {
+  if (!call.pc || !call.ready) return;
+  try {
+    const m = await measureQuality(call.pc, call.qPrev);
+    call.qPrev = m;
+    showCallQuality(qualityLevel(m), m);
+  } catch { /* mesure impossible : on réessaie au tour suivant */ }
+}
+// Appel de groupe : un rond de couleur devant le nom de chacun
+async function updateGroupQuality() {
+  if (!gc.groupId) return;
+  for (const [id, p] of gc.peers) {
+    try {
+      const m = await measureQuality(p.pc, p.qPrev);
+      p.qPrev = m;
+      const level = qualityLevel(m);
+      const name = $('#gcallGrid').querySelector(`[data-id="${id}"] .tile-name`);
+      if (!name) continue;
+      let dot = name.querySelector('.tile-net');
+      if (!level) { dot?.remove(); continue; }
+      if (!dot) { dot = h('span', { class: 'tile-net' }); name.prepend(dot); }
+      dot.textContent = QUALITY[level].icon + ' ';
+      dot.dataset.q = level;
+      dot.title = `${QUALITY[level].label} · ${qualityDetail(m)}`;
+    } catch { /* (connexion fermée entre-temps) */ }
+  }
+}
 
 // ---------- 📞 Liste « Appeler » (bouton du haut de la discussion) ----------
 function openCallMenu() {
@@ -6980,6 +7048,8 @@ async function joinGroupCall(groupId, audio = false) {
   else showFlipIfTwoCams($('#gcFlip'));
   showSpeakerBtn($('#gcSpeaker'));
   $('#gcRec').classList.toggle('hidden', !canRecordCall()); // ⏺️
+  clearInterval(gc.qTimer);
+  gc.qTimer = setInterval(updateGroupQuality, 2000); // 📶
   gc.recording = group(groupId)?.callRecording || [];
   gc.hands = group(groupId)?.callHands || [];
   gc.micOff = group(groupId)?.callMicOff || [];
@@ -7013,6 +7083,7 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.recording = [];
   gc.hands = [];
   gc.micOff = [];
+  clearInterval(gc.qTimer);
   $('#gcAdminBtn').classList.add('hidden');
   $('#gcReactBar').classList.add('hidden');
   $('#gcReact').classList.remove('hand-on');

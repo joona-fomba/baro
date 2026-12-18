@@ -99,6 +99,7 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(await waitFor(bo, `!$('#gcallRing').classList.contains('hidden')`, 15000), 'omar : ça sonne');
   await bo.ev(`[...$('#gcallRing').querySelectorAll('button')].find((x) => x.textContent === 'Rejoindre').click(); 0`);
   await assert(await waitFor(bl, `[...gc.peers.values()].some((p) => p.pc.connectionState === 'connected')`, 20000), 'appel de groupe connecté');
+  await assert(await waitFor(bl, `$('#gcallGrid').querySelector('[data-id="${b.user.id}"] .tile-net')?.dataset.q === 'good'`, 10000), `📶 groupe : 🟢 devant le nom d'omar (« ${await bl.ev(`$('#gcallGrid').querySelector('[data-id="${b.user.id}"] .tile-name')?.textContent`)} »)`);
   await assert(await bo.ev(shown('#gcHand')) && await bo.ev(`$('#gcHand').textContent === '✋' && $('#gcHand').title === 'Lever la main'`), 'bouton ✋ « Lever la main »');
 
   // omar lève la main
