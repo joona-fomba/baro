@@ -127,9 +127,10 @@ self.addEventListener('push', (event) => {
       // 📲 Appel entrant : la notification reste affichée et vibre longtemps, comme une sonnerie
       ...(data.call && !quiet ? { requireInteraction: true, vibrate: [800, 400, 800, 400, 800, 400, 800] } : {}),
       icon: data.icon || undefined,
-      data: { url: data.url || '/', read: data.read },
-      // Message : deux boutons sous la notification
-      actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])] : [],
+      data: { url: data.url || '/', read: data.read, cb: data.cb },
+      // Message : deux boutons sous la notification ; appel manqué : « 📞 Rappeler » et « 💬 Message »
+      actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])]
+        : data.cb ? [{ action: 'callback', title: '📞 Rappeler' }, { action: 'reply', title: '💬 Message' }] : [],
     });
   })());
 });
@@ -146,6 +147,8 @@ self.addEventListener('notificationclick', (event) => {
   }
   const target = new URL(event.notification.data?.url || '/', self.location.origin);
   if (event.action === 'reply') target.searchParams.set('reply', '1');
+  // 📞 Rappeler : Baro s'ouvre et appelle tout de suite (audio ou vidéo, comme l'appel manqué)
+  if (event.action === 'callback') target.searchParams.set('call', event.notification.data?.cb === 'audio' ? 'audio' : 'video');
   const url = target.href;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

@@ -145,16 +145,17 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await assert(await until(() => toOmar() === 3), 'chaque nouveau message notifie');
 
   // ---- Appel vidéo pendant que Baro est en arrière-plan ----
-  sa.emit('call:signal', { to: b.user.id, type: 'offer', payload: { sdp: 'v=0' } });
+  sa.emit('call:signal', { to: b.user.id, type: 'offer', payload: { sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n' } }); // (offre vidéo)
   await assert(await until(() => toOmar() === 4), 'appel vidéo avec Baro en arrière-plan : notification « appel entrant »');
   sa.emit('call:signal', { to: b.user.id, type: 'end' });
+  await assert(await until(() => toOmar() === 5), 'lena raccroche avant qu\'il décroche : notification « Appel manqué »');
 
   // ---- Retour dans Baro : plus de notification ----
   await bo.ev(setVisible(true));
   await sleep(400);
   await say('Te revoilà');
   await sleep(1500);
-  await assert(toOmar() === 4, 'retour dans Baro : plus de notification');
+  await assert(toOmar() === 5, 'retour dans Baro : plus de notification');
 
   // ---- Reconnexion pendant que Baro est en arrière-plan (changement Wi-Fi ↔ 4G) ----
   await bo.ev(setVisible(false));
@@ -164,18 +165,18 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await assert(await waitFor(bo, `socket.connected`), 'reconnecté (passage du Wi-Fi à la 4G)');
   await sleep(600);
   await say('Message après le changement de réseau');
-  await assert(await until(() => toOmar() === 5), 'après la reconnexion en arrière-plan : la notification arrive');
+  await assert(await until(() => toOmar() === 6), 'après la reconnexion en arrière-plan : la notification arrive');
 
   // ---- Deux appareils : si Baro est à l'écran sur l'un, pas de notification ----
   const sb2 = await sock(b.token); // (un ordinateur, Baro ouvert à l'écran)
   await sleep(300);
   await say('Tu es sur ton ordinateur');
   await sleep(1500);
-  await assert(toOmar() === 5, 'Baro à l\'écran sur un autre appareil : pas de notification');
+  await assert(toOmar() === 6, 'Baro à l\'écran sur un autre appareil : pas de notification');
   sb2.close();
   await sleep(300);
   await say('Ordinateur fermé');
-  await assert(await until(() => toOmar() === 6), 'ordinateur fermé, téléphone en arrière-plan : notification');
+  await assert(await until(() => toOmar() === 7), 'ordinateur fermé, téléphone en arrière-plan : notification');
 
   // ---- Boutons sous la notification : ↩️ Répondre et ✅ Marquer comme lu ----
   const last = readPush(received.filter((r) => r.path === '/omar').at(-1));
@@ -199,7 +200,7 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await assert(ev?.by === b.user.id, 'lena est prévenue en direct : ses messages sont lus (✓✓ bleus)');
   const after = await call(sa, 'messages:get', { friendId: b.user.id });
   await assert(after.messages.every((m) => m.from !== a.user.id || m.readAt), 'tous les messages de lena sont marqués lus');
-  await assert(toOmar() === 6, 'et omar n\'a pas eu besoin d\'ouvrir Baro (aucune connexion)');
+  await assert(toOmar() === 7, 'et omar n\'a pas eu besoin d\'ouvrir Baro (aucune connexion)');
 
   // Jeton abîmé ou inventé : refusé
   const bad = await fetch(URL + '/api/notif-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: last.read.slice(0, -3) + 'abc' }) });

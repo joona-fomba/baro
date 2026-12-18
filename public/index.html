@@ -79,8 +79,10 @@
       <button type="button" data-tab="chats" class="active">Discussions</button>
       <button type="button" data-tab="status">Statuts</button>
       <button type="button" data-tab="friends">Amis <span id="reqBadge" class="badge hidden"></span></button>
+      <button type="button" data-tab="calls">Appels <span id="callsBadge" class="badge hidden"></span></button>
     </nav>
     <div id="tab-chats" class="tab-panel"></div>
+    <div id="tab-calls" class="tab-panel hidden"></div>
     <div id="tab-status" class="tab-panel hidden"></div>
     <div id="tab-friends" class="tab-panel hidden">
       <div class="search"><input id="searchInput" placeholder="Rechercher un pseudo…" autocomplete="off"></div>
@@ -100,6 +102,7 @@
         <button type="button" id="backBtn" class="icon-btn back" title="Retour">←</button>
         <div id="chatPeer" class="peer" title="Infos"></div>
         <button type="button" id="msgSearchBtn" class="icon-btn" title="Rechercher dans la discussion">🔍</button>
+        <button type="button" id="audioCallBtn" class="icon-btn" title="Appel audio">📞</button>
         <button type="button" id="callBtn" class="icon-btn" title="Appel vidéo">📹</button>
         <button type="button" id="chatMenuBtn" class="icon-btn" title="Options">⋮</button>
       </header>

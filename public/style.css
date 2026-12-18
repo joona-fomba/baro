@@ -406,6 +406,19 @@ body.locked .qr-full { display: none; }
 #localVideo { position: absolute; right: 16px; top: 16px; width: min(28vw, 220px); aspect-ratio: 3/4; object-fit: cover; border-radius: 10px; background: #222; border: 2px solid rgba(255,255,255,.3); transform: scaleX(-1); }
 .call-info { position: absolute; top: 30%; left: 0; right: 0; text-align: center; font-size: 22px; text-shadow: 0 1px 4px rgba(0,0,0,.6); display: grid; justify-items: center; gap: 10px; }
 .call-actions { position: absolute; bottom: 30px; left: 0; right: 0; display: flex; justify-content: center; gap: 20px; }
+/* 🖼️ Fond d'écran de discussion */
+.wall-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+.wall-swatch { aspect-ratio: 1; border-radius: 10px; border: 2px solid var(--line); background: var(--bg, #efeae2); position: relative; overflow: hidden; }
+.wall-swatch.active { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand); }
+.wall-swatch span { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 2px; font-size: 12px; background: rgba(0,0,0,.45); color: #fff; }
+/* 📋 Historique des appels */
+.call-row { cursor: pointer; }
+.call-row .call-dir { color: var(--brand); font-weight: 700; }
+.call-row.missed .name, .call-row.missed .call-dir { color: var(--danger); }
+.call-row .call-again { font-size: 20px; flex: none; }
+/* 📞 Appel audio : pas de vidéo, la photo de l'ami reste au milieu (le son passe quand même par #remoteVideo) */
+#callOverlay.audio #localVideo, #callOverlay.audio #toggleCam, #callOverlay.audio #flipCam { display: none; }
+#callOverlay.audio #remoteVideo { opacity: 0; }
 .round { width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,.18); font-size: 24px; color: #fff; }
 .round.off { background: rgba(255,255,255,.85); filter: grayscale(1); }
 .round.accept { background: var(--accent); }

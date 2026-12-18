@@ -164,7 +164,7 @@ const callText = `$('#callInfo').textContent`;
   await sleep(500);
   const sa2 = await sock(a.token);
   const n1 = pushes().length;
-  sa2.emit('call:signal', { to: b.user.id, type: 'offer', payload: { type: 'offer', sdp: 'v=0' } });
+  sa2.emit('call:signal', { to: b.user.id, type: 'offer', payload: { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n' } }); // (offre vidéo)
   await until(() => pushes().length > n1);
   sa2.close();
   await assert(await until(() => pushes().slice(n1).some((p) => p.title === '📹 Appel manqué')), 'l\'appelant ferme Baro pendant la sonnerie : « Appel manqué »');

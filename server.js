@@ -47,7 +47,7 @@ const STATUS_REACTIONS = ['❤️', '😂', '😮', '😢', '👏', '🔥']; // 
 
 // ---------- Stockage ----------
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-let db = { users: [], sessions: {}, friendships: [], messages: [], statuses: [], groups: [], blocks: [], reports: [], pushSubs: [], devices: [], declines: [], scheduled: [] };
+let db = { users: [], sessions: {}, friendships: [], messages: [], statuses: [], groups: [], blocks: [], reports: [], pushSubs: [], devices: [], declines: [], scheduled: [], calls: [] };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 
 // Migration : anciens groupes à administrateur unique -> liste d'administrateurs + créateur
@@ -965,15 +965,49 @@ function dropPendingCall(to, missed) {
   pendingCalls.delete(to);
   if (missed) {
     toUsers(p.from).emit('call:signal', { from: to, type: 'unavailable' });
-    pushTo(to, { title: '📹 Appel manqué', body: `${uname(p.from)} a essayé de t'appeler`, tag: 'call:' + p.from, url: '/?c=u:' + p.from });
+    logCallEnd(p.from, to); // → « Appel manqué » (notification avec « 📞 Rappeler »)
+  }
+}
+
+// 📋 Historique des appels à deux : qui a appelé qui, quand, audio ou vidéo, et la durée (ou manqué / refusé).
+// Le serveur relaie déjà la signalisation : il sait quand un appel commence, est décroché et se termine.
+const isAudioOffer = (d) => typeof d?.sdp === 'string' && !/^m=video /m.test(d.sdp);
+const callKind = (audio) => (audio ? '📞 Appel audio' : '📹 Appel vidéo');
+const liveCalls = new Map(); // 'idA|idB' (triés) → { from, to, audio, at, answeredAt }
+const callPair = (a, b) => [a, b].sort().join('|');
+const CALL_LOG_MAX = 20000, CALL_LOG_DAYS = 180;
+function logCallStart(from, to, audio) {
+  logCallEnd(from, to); // (un ancien appel resté ouvert entre eux)
+  liveCalls.set(callPair(from, to), { from, to, audio, at: Date.now(), answeredAt: null });
+}
+function logCallAnswered(by, other) {
+  const c = liveCalls.get(callPair(by, other));
+  if (c && c.to === by && !c.answeredAt) c.answeredAt = Date.now();
+}
+function logCallEnd(a, b, type) {
+  const k = callPair(a, b);
+  const c = liveCalls.get(k);
+  if (!c) return;
+  liveCalls.delete(k);
+  const status = c.answeredAt ? 'done' : type === 'reject' ? 'rejected' : 'missed';
+  const entry = { id: newId(), from: c.from, to: c.to, audio: c.audio, at: c.at, status, dur: c.answeredAt ? Math.round((Date.now() - c.answeredAt) / 1000) : 0, hidden: [] };
+  const old = Date.now() - CALL_LOG_DAYS * 864e5;
+  db.calls = db.calls.filter((x) => x.at > old).slice(-(CALL_LOG_MAX - 1));
+  db.calls.push(entry);
+  save();
+  toUsers(c.from, c.to).emit('calls:changed');
+  if (status === 'missed') {
+    pushTo(c.to, { title: `${c.audio ? '📞' : '📹'} Appel manqué`, body: `${uname(c.from)} a essayé de t'appeler`, tag: 'call:' + c.from, url: '/?c=u:' + c.from, callback: c.audio ? 'audio' : 'video' });
   }
 }
 
 // msg : message (m) → boutons « ↩️ Répondre » et « ✅ Marquer comme lu », et vrai texte déchiffré par le téléphone
-function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call }) {
+// callback : appel manqué → bouton « 📞 Rappeler » ('audio' ou 'video')
+function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call, callback }) {
   const user = userById(userId);
   if (!user || user.banned || isWatching(userId)) return;
   const base = { title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon, to: userId, ...(call ? { call: true } : {}),
+    ...(callback ? { cb: callback } : {}),
     ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}),
     ...(m ? { who, mention: !!mention, ph: !!m.image && !m.kind } : {}) };
   db.pushSubs
@@ -1894,6 +1928,8 @@ io.on('connection', (socket) => {
     toUsers(uid, userId).emit('friends:changed');
     toUsers(uid, userId).emit('status:changed');
     toUsers(userId).emit('call:signal', { from: uid, type: 'end' }); // coupe un appel en cours
+    logCallEnd(uid, userId, 'reject'); // (pas de « appel manqué » à cause d'un blocage)
+    if (pendingCalls.get(userId)?.from === uid) dropPendingCall(userId, false);
   }
 
   on('user:block', ({ userId }) => {
@@ -2152,6 +2188,7 @@ io.on('connection', (socket) => {
     db.pushSubs = db.pushSubs.filter((s) => s.userId !== uid);
     db.devices = db.devices.filter((d) => d.userId !== uid);
     db.reports = db.reports.filter((r) => r.by !== uid && r.user !== uid);
+    db.calls = db.calls.filter((c) => c.from !== uid && c.to !== uid); // 📋 son historique d'appels
     if (user.moderator) ensureModerator(); // un autre compte prend le relais
     io.to('mods').emit('mod:changed');
     // Après la suppression de ses messages : on le retire de ses groupes
@@ -2181,6 +2218,10 @@ io.on('connection', (socket) => {
         return;
       }
     } else if (!allowed('signal')) return;
+    // 📋 Historique : début, décroché, fin (refusé, occupé…)
+    if (type === 'offer') logCallStart(uid, to, isAudioOffer(payload));
+    else if (type === 'answer') logCallAnswered(uid, to);
+    else if (type === 'end' || type === 'reject' || type === 'busy') logCallEnd(uid, to, type);
     // 📲 Appel vers quelqu'un dont Baro est fermé : la notification fait sonner son téléphone, et l'appel
     // l'attend ici (1 min) ; s'il ouvre Baro à temps, il le reçoit et peut décrocher
     const waiting = pendingCalls.get(to);
@@ -2191,20 +2232,39 @@ io.on('connection', (socket) => {
     if (type === 'offer' && !online.has(to)) {
       if (!db.pushSubs.some((s) => s.userId === to)) { // pas de notifications : impossible de le prévenir
         socket.emit('call:signal', { from: to, type: 'unavailable' });
+        logCallEnd(uid, to);
         return;
       }
-      if (waiting && waiting.from !== uid) { socket.emit('call:signal', { from: to, type: 'busy' }); return; }
+      if (waiting && waiting.from !== uid) { socket.emit('call:signal', { from: to, type: 'busy' }); logCallEnd(uid, to); return; }
       dropPendingCall(to, false);
       pendingCalls.set(to, { from: uid, payload, ice: [], at: Date.now(), timer: setTimeout(() => dropPendingCall(to, true), CALL_WAIT) });
       socket.emit('call:signal', { from: to, type: 'ringing' });
-      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
+      pushTo(to, { title: uname(uid), body: `${callKind(isAudioOffer(payload))} entrant : touche pour répondre`, tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
       return;
     }
     // Baro connecté mais en arrière-plan (autre appli, écran éteint) : on fait aussi sonner par une notification
     if (type === 'offer') {
-      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
+      pushTo(to, { title: uname(uid), body: `${callKind(isAudioOffer(payload))} entrant : touche pour répondre`, tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
     }
     toUsers(to).emit('call:signal', { from: uid, type, payload });
+  });
+
+  // 📋 Mon historique des appels (100 derniers), avec le nom et la photo de l'autre personne
+  on('calls:list', () => {
+    const calls = db.calls.filter((c) => (c.from === uid || c.to === uid) && !c.hidden?.includes(uid)).slice(-100).reverse()
+      .map((c) => {
+        const other = userById(c.from === uid ? c.to : c.from);
+        return { id: c.id, from: c.from, to: c.to, audio: c.audio, at: c.at, status: c.status, dur: c.dur,
+          peer: { id: other?.id || null, username: other?.username || 'Ancien membre', avatar: other?.avatar || null } };
+      });
+    return { calls };
+  });
+  // 🗑️ Effacer mon historique (pour moi seulement)
+  on('calls:clear', () => {
+    db.calls.forEach((c) => { if ((c.from === uid || c.to === uid) && !c.hidden.includes(uid)) c.hidden.push(uid); });
+    db.calls = db.calls.filter((c) => c.hidden.length < 2); // (effacé des deux côtés : on l'oublie)
+    save();
+    toUsers(uid).emit('calls:changed');
   });
 
   // 📲 Baro vient de s'ouvrir (souvent depuis la notification) : un appel m'attend-il ?
@@ -2224,6 +2284,7 @@ io.on('connection', (socket) => {
     online.delete(uid);
     // L'appelant est parti pendant que ça sonnait chez un ami dont Baro est fermé : appel manqué
     for (const [to, p] of pendingCalls) if (p.from === uid) dropPendingCall(to, true);
+    for (const c of [...liveCalls.values()]) if (c.from === uid || c.to === uid) logCallEnd(c.from, c.to); // 📋 appel coupé
     const me = userById(uid);
     if (me) {
       me.lastSeen = Date.now();
