@@ -1,0 +1,149 @@
+// ✋ Lever la main pendant un appel de groupe — Edge headless
+// usage : node tests\e2e-hand.js <dossier chat-app>
+const APP = process.argv[2];
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { io } = require(APP + '/node_modules/socket.io-client');
+const PORT = 3998;
+const URL = `http://localhost:${PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let srv, browsers = [], dataDir;
+const cleanup = async () => {
+  for (const b of browsers) await b.close().catch(() => {});
+  if (srv) srv.kill();
+  await sleep(300);
+  try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
+};
+const assert = async (c, m) => { if (!c) { console.error('FAIL:', m); await cleanup(); process.exit(1); } console.log('ok -', m); };
+
+async function openBrowser() {
+  const exe = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((b) => fs.existsSync(b));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'baro-hand-'));
+  const proc = spawn(exe, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--window-size=400,700',
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+    `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  let port;
+  for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch {} }
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const ws = new WebSocket(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0; const pending = new Map();
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.j(new Error(m.error.message)) : p.r(m.result); } };
+  const send = (method, params = {}) => new Promise((r, j) => { const i = ++id; pending.set(i, { r, j }); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const close = async () => { ws.close(); proc.kill(); await new Promise((r) => (proc.exitCode !== null ? r() : proc.on('exit', r))); try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {} };
+  const b = { send, ev, close };
+  browsers.push(b);
+  return b;
+}
+const shot = async (br, file) => { if (!process.env.SHOTS) return; await sleep(400); const { data } = await br.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(process.env.SHOTS, file), Buffer.from(data, 'base64')); };
+const waitFor = async (b, expr, ms = 8000) => {
+  for (let t = 0; t < ms; t += 150) { if (await b.ev(expr).catch(() => false)) return true; await sleep(150); }
+  return false;
+};
+const sock = (token) => new Promise((res, rej) => {
+  const s = io(URL, { auth: { token }, transports: ['websocket'] });
+  s.on('connect', () => res(s)); s.on('connect_error', rej);
+});
+const call = (s, ev, data, ms = 60000) => new Promise((res) => s.timeout(ms).emit(ev, data, (err, r) => res(err ? { error: 'timeout' } : r || {})));
+const ready = `typeof state !== 'undefined' && !!state.me && !$('#app').classList.contains('hidden')`;
+const login = async (br, token) => {
+  await br.send('Page.navigate', { url: URL }); await sleep(800);
+  await br.ev(`localStorage.setItem('token', ${JSON.stringify(token)})`);
+  await br.send('Page.navigate', { url: URL });
+  await waitFor(br, ready, 15000);
+};
+const callText = `$('#callInfo').textContent`;
+const overlayOpen = `!$('#callOverlay').classList.contains('hidden')`;
+const overlayClosed = `$('#callOverlay').classList.contains('hidden')`;
+const incoming = (what) => `${overlayOpen} && !$('#acceptCall').classList.contains('hidden') && ${callText}.includes('${what}')`;
+const shown = (sel) => `(() => { const e = document.querySelector('${sel}'); return !!e && !e.classList.contains('hidden') && getComputedStyle(e).display !== 'none'; })()`;
+const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySelector('#modal #${id}').click(); return 0; })()`;
+
+(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'baro-hand-data-'));
+  const env = { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, HTTPS: '0', ANTISPAM_SCALE: '1000' };
+  for (const k of ['PUBLIC_URL', 'INVITE_CODE', 'ADMINS', 'TURN_URLS', 'TURN_SECRET', 'TERMS_REQUIRED']) delete env[k];
+  srv = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  srv.out = ''; srv.stdout.on('data', (d) => (srv.out += d)); srv.stderr.on('data', (d) => (srv.out += d));
+  for (let i = 0; i < 80 && !srv.out.includes('Baro est lancé'); i++) await sleep(100);
+
+  const reg = (u) => fetch(URL + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: 'secret-' + u }) }).then((r) => r.json());
+  const a = await reg('lena'), b = await reg('omar'), c = await reg('sami');
+  const sa = await sock(a.token), sb = await sock(b.token), sc = await sock(c.token);
+  for (const [x, y, sx, sy] of [[a, b, sa, sb], [a, c, sa, sc]]) {
+    await call(sx, 'friend:request', { userId: y.user.id });
+    await call(sy, 'friend:request', { userId: x.user.id });
+  }
+  const g = await call(sa, 'group:create', { name: 'Famille', memberIds: [b.user.id, c.user.id] });
+  const gid = g.group?.id || g.id;
+  sa.close(); sb.close(); sc.close();
+  await sleep(300);
+
+  const bo = await openBrowser();
+  await login(bo, b.token);
+  const bl = await openBrowser();
+  await login(bl, a.token);
+  const badge = (id) => `$('#gcallGrid').querySelector('[data-id="${id}"] .tile-hand')?.textContent || ''`;
+
+  // lena lance un appel de groupe, omar le rejoint
+  await bl.ev(`openChat('g:${gid}'); 0`);
+  await waitFor(bl, `state.active?.key === 'g:${gid}'`);
+  await bl.ev(`joinGroupCall('${gid}'); 0`);
+  await assert(await waitFor(bo, `!$('#gcallRing').classList.contains('hidden')`, 15000), 'omar : ça sonne');
+  await bo.ev(`[...$('#gcallRing').querySelectorAll('button')].find((x) => x.textContent === 'Rejoindre').click(); 0`);
+  await assert(await waitFor(bl, `[...gc.peers.values()].some((p) => p.pc.connectionState === 'connected')`, 20000), 'appel de groupe connecté');
+  await assert(await bo.ev(shown('#gcHand')) && await bo.ev(`$('#gcHand').textContent === '✋' && $('#gcHand').title === 'Lever la main'`), 'bouton ✋ « Lever la main »');
+
+  // omar lève la main
+  await bo.ev(`$('#gcHand').click(); 0`);
+  await assert(await waitFor(bo, `$('#gcHand').classList.contains('hand-on') && $('#gcHand').title === 'Baisser la main'`), 'omar lève la main : son bouton s\'allume (« Baisser la main »)');
+  await assert(await waitFor(bl, `${badge(b.user.id)} === '✋'`), 'chez lena : ✋ sur la vignette d\'omar');
+  await assert(await bl.ev(`$('#gcallGrid').querySelector('[data-id="${b.user.id}"]').classList.contains('hand-up')`), 'vignette entourée');
+  await assert(await bl.ev(`$('#toast').textContent.includes('✋ omar lève la main')`), 'lena est prévenue : « ✋ omar lève la main »');
+  await assert(await bo.ev(`${badge(b.user.id)} === '✋'`), 'omar voit aussi sa main levée');
+  await shot(bl, 'hand-lena-voit.png');
+
+  // sami arrive après (par sa connexion) : il voit la main déjà levée, et lève la sienne en 2e
+  const ss = await sock(c.token);
+  const j = await call(ss, 'gcall:join', { groupId: gid, audio: false });
+  await assert(!j.error, 'sami rejoint l\'appel');
+  await bl.ev(`addTile('${c.user.id}', null); 0`); // (sa vignette « Connexion… », comme quand son téléphone appelle)
+  await call(ss, 'gcall:hand', { groupId: gid, up: true });
+  await assert(await waitFor(bl, `JSON.stringify(gc.hands) === JSON.stringify(['${b.user.id}', '${c.user.id}'])`), 'sami lève la main en 2e : ordre gardé (omar, puis sami)');
+  await assert(await waitFor(bl, `${badge(b.user.id)} === '✋ 1'`), 'deux mains : « ✋ 1 » pour omar…');
+  await assert(await waitFor(bl, `${badge(c.user.id)} === '✋ 2'`, 15000), '… et « ✋ 2 » pour sami');
+  await shot(bl, 'hand-deux-mains.png');
+
+  // omar baisse la main : sami passe 1er
+  await bo.ev(`$('#gcHand').click(); 0`);
+  await assert(await waitFor(bl, `${badge(b.user.id)} === '' && !$('#gcallGrid').querySelector('[data-id="${b.user.id}"]').classList.contains('hand-up')`), 'omar baisse la main : son ✋ disparaît');
+  await assert(await waitFor(bl, `${badge(c.user.id)} === '✋'`), 'sami reste avec ✋');
+  await assert(await bo.ev(`!$('#gcHand').classList.contains('hand-on')`), 'bouton d\'omar éteint');
+
+  // sami quitte l'appel : sa main se baisse
+  await call(ss, 'gcall:leave', { groupId: gid });
+  await assert(await waitFor(bl, `gc.hands.length === 0`), 'sami quitte : plus aucune main levée');
+  // On ne peut pas lever la main dans un appel où on n'est pas
+  const r = await call(ss, 'gcall:hand', { groupId: gid, up: true });
+  await assert(/pas dans cet appel/.test(r.error || ''), "hors de l'appel : impossible");
+  ss.close();
+
+  // omar lève la main puis quitte : tout se remet à zéro chez lui
+  await bo.ev(`$('#gcHand').click(); 0`);
+  await waitFor(bl, `${badge(b.user.id)} === '✋'`);
+  await bo.ev(`$('#gcLeave').click(); 0`);
+  await assert(await waitFor(bl, `gc.hands.length === 0`), 'omar quitte : sa main se baisse');
+  await assert(await bo.ev(`!$('#gcHand').classList.contains('hand-on') && (gc.hands || []).length === 0`), 'chez omar, le bouton est remis à zéro');
+  await bl.ev(`$('#gcLeave').click(); 0`);
+
+  console.log('\nTOUT PASSE (lever la main pendant un appel de groupe)');
+  await cleanup();
+  process.exit(0);
+})().catch(async (e) => { console.error('ERREUR', e); console.error(srv?.out?.slice(-2000)); await cleanup(); process.exit(1); });

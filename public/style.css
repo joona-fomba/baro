@@ -702,6 +702,11 @@ textarea.details:focus { border-color: var(--brand); }
 .tile-name { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.55); padding: 3px 10px; border-radius: 10px; font-size: 13px; }
 .tile-state { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: rgba(255,255,255,.8); pointer-events: none; }
 .tile-state:empty { display: none; }
+/* ✋ Main levée (appel de groupe) */
+.tile-hand { position: absolute; top: 8px; right: 8px; z-index: 1; background: #f5b301; color: #1b1b1b; padding: 4px 10px; border-radius: 14px; font-size: 15px; font-weight: 700; animation: handIn .3s ease-out; }
+@keyframes handIn { from { transform: scale(.4); opacity: 0; } }
+.tile.hand-up { outline: 3px solid #f5b301; outline-offset: -3px; } /* (dessiné par-dessus la vidéo) */
+.round.hand-on { background: #f5b301; }
 .gcall-actions { display: flex; justify-content: center; gap: 20px; padding: 16px; flex: none; }
 .gcall-ring { position: fixed; right: 20px; bottom: 20px; z-index: 70; background: var(--panel); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.25); display: flex; align-items: center; gap: 12px; padding: 14px 16px; max-width: calc(100vw - 40px); animation: pop .25s ease-out; }
 .gcall-ring .body { min-width: 0; }

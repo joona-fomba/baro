@@ -255,7 +255,8 @@ const callParticipants = (gid) => (calls.has(gid) ? [...calls.get(gid).participa
 function callState(gid) {
   const c = calls.get(gid);
   // recording : 🔴 participants en train d'enregistrer l'appel (tout le monde le voit, même en arrivant après)
-  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio, recording: c?.recording ? [...c.recording] : [] };
+  // hands : ✋ mains levées, dans l'ordre (la première levée d'abord)
+  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio, recording: c?.recording ? [...c.recording] : [], hands: c?.hands || [] };
 }
 function emitCallState(g, extra = []) {
   toUsers(...new Set([...g.members, ...extra])).emit('gcall:state', callState(g.id));
@@ -266,6 +267,7 @@ function leaveCall(gid, userId) {
   if (!c || !c.participants.has(userId)) return;
   c.participants.delete(userId);
   c.recording?.delete(userId); // (son enregistrement s'arrête avec son départ)
+  if (c.hands) c.hands = c.hands.filter((i) => i !== userId); // (sa main se baisse)
   // Prévient les autres participants et la personne elle-même (utile si elle a été retirée du groupe)
   toUsers(userId, ...c.participants.keys()).emit('gcall:left', { groupId: gid, userId });
   const g = groupById(gid);
@@ -1842,6 +1844,18 @@ io.on('connection', (socket) => {
 
   on('gcall:leave', ({ groupId }) => leaveCall(groupId, uid));
 
+  // ✋ Lever / baisser la main pendant un appel de groupe (chacun la sienne)
+  on('gcall:hand', ({ groupId, up }) => {
+    const c = calls.get(groupId);
+    const g = groupById(groupId);
+    if (!c || !g || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    limit('signal');
+    const hands = (c.hands || []).filter((i) => i !== uid);
+    if (up) hands.push(uid);
+    c.hands = hands;
+    emitCallState(g);
+    return {};
+  });
   // ⏺️ Enregistrement d'un appel de groupe : il se fait sur l'appareil de celui qui enregistre,
   // mais tout le monde est prévenu (pastille 🔴 pendant l'appel + message dans le groupe)
   on('gcall:rec', ({ groupId, on: rec }) => {

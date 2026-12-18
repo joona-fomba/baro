@@ -909,12 +909,13 @@ function connect() {
   socket.on('gcall:ring', ({ groupId, from, audio }) => {
     if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from, audio);
   });
-  socket.on('gcall:state', ({ groupId, participants, audio, recording = [] }) => {
+  socket.on('gcall:state', ({ groupId, participants, audio, recording = [], hands = [] }) => {
     const g = group(groupId);
     if (g) {
       g.call = participants;
       g.callAudio = !!audio;
       g.callRecording = recording; // 🔴 qui enregistre l'appel
+      g.callHands = hands; // ✋ mains levées
       renderChats();
       if (state.active?.key === g.key) renderChatHead();
     }
@@ -924,6 +925,7 @@ function connect() {
       for (const id of recording) if (id !== state.me.id && !before.includes(id)) toast(`🔴 ${memberName(g || {}, id)} enregistre l'appel`);
       gc.recording = recording;
       renderRecBadges();
+      onHands(hands);
     }
     if (!participants.length && gc.ringing === groupId) hideRing();
   });
@@ -6934,6 +6936,7 @@ async function joinGroupCall(groupId, audio = false) {
   showSpeakerBtn($('#gcSpeaker'));
   $('#gcRec').classList.toggle('hidden', !canRecordCall()); // ⏺️
   gc.recording = group(groupId)?.callRecording || [];
+  gc.hands = group(groupId)?.callHands || [];
   renderRecBadges();
   $('#groupCall').classList.remove('hidden');
   addTile(state.me.id, gc.stream, true);
@@ -6962,6 +6965,8 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.ice = null;
   gc.audio = false;
   gc.recording = [];
+  gc.hands = [];
+  $('#gcHand').classList.remove('hand-on');
   $('#gcRec').classList.add('hidden');
   renderRecBadges();
   $('#gcallGrid').replaceChildren();
@@ -7054,6 +7059,7 @@ function addTile(id, stream, mine = false) {
   }
   layoutGrid();
   renderCallTitle();
+  renderHands(); // ✋ (vignette arrivée après la main levée)
 }
 
 function setTileState(id, text) {
@@ -7090,6 +7096,42 @@ $('#gcCam').onclick = () => {
   t.enabled = !t.enabled;
   $('#gcCam').classList.toggle('off', !t.enabled);
 };
+// ✋ Lever la main : un ✋ (avec son rang) sur la vignette de chacun, dans l'ordre où les mains se sont levées
+function renderHands() {
+  const hands = gc.hands || [];
+  for (const tile of $('#gcallGrid').querySelectorAll('.tile')) {
+    const i = hands.indexOf(tile.dataset.id);
+    tile.classList.toggle('hand-up', i >= 0);
+    let badge = tile.querySelector('.tile-hand');
+    if (i < 0) { badge?.remove(); continue; }
+    if (!badge) { badge = h('div', { class: 'tile-hand' }); tile.append(badge); }
+    badge.textContent = hands.length > 1 ? `✋ ${i + 1}` : '✋';
+  }
+  const mine = hands.includes(state.me?.id);
+  $('#gcHand').classList.toggle('hand-on', mine);
+  $('#gcHand').title = mine ? 'Baisser la main' : 'Lever la main';
+  $('#gcHand').setAttribute('aria-label', mine ? 'Baisser la main' : 'Lever la main');
+}
+function onHands(hands = []) {
+  const before = gc.hands || [];
+  const g = group(gc.groupId);
+  for (const id of hands) if (id !== state.me.id && !before.includes(id)) {
+    toast(`✋ ${memberName(g || {}, id)} lève la main`);
+    navigator.vibrate?.(80);
+  }
+  gc.hands = hands;
+  renderHands();
+}
+$('#gcHand').onclick = async () => {
+  if (!gc.groupId) return;
+  const up = !(gc.hands || []).includes(state.me.id);
+  try {
+    await emit('gcall:hand', { groupId: gc.groupId, up });
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
 $('#gcFlip').onclick = () => switchCamera(gc.stream, [...gc.peers.values()].map((p) => p.pc),
   [$('#gcallGrid').querySelector(`[data-id="${state.me.id}"] video`)]);
 
