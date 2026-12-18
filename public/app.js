@@ -6454,7 +6454,7 @@ function endCall(notifyPeer, message, type = 'end') {
   call.pc?.close();
   call.stream?.getTracks().forEach((t) => t.stop());
   Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null,
-    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false, qPrev: null, qPoor: 0, qWarned: false });
+    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false, qPrev: null, qPoor: 0, qWarned: false, vq: null });
   $('#callQuality').classList.add('hidden');
   $('#recBtn').classList.add('hidden');
   renderRecBadges();
@@ -6507,7 +6507,8 @@ function showCallQuality(level, m) {
   const el = $('#callQuality');
   if (!level) return el.classList.add('hidden');
   el.className = 'call-quality q-' + level;
-  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}`;
+  const light = call.vq?.v && call.vq.v !== 'good' && hasVideoSender(call.pc); // 🔄 image allégée en ce moment
+  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}${light ? ' · 📉 image allégée' : ''}`;
   el.title = m ? qualityDetail(m) : '';
   call.qPoor = level === 'poor' ? (call.qPoor || 0) + 1 : 0;
   const camOn = call.stream?.getVideoTracks().some((t) => t.enabled);
@@ -6521,8 +6522,59 @@ async function updateCallQuality() {
   try {
     const m = await measureQuality(call.pc, call.qPrev);
     call.qPrev = m;
-    showCallQuality(qualityLevel(m), m);
+    await onCallQuality(qualityLevel(m), m);
   } catch { /* mesure impossible : on réessaie au tour suivant */ }
+}
+// 🔄 Nouvelle mesure : on ajuste l'image envoyée, puis on affiche la pastille
+async function onCallQuality(level, m) {
+  if (!call.pc) return;
+  call.vq ||= {};
+  const changed = adaptVideo(call.vq, level);
+  if (call.vq.v && call.vq.v !== 'good') await applyVideoLevel(call.pc, call.vq.v); // (aussi pour une caméra allumée après)
+  else if (changed) await applyVideoLevel(call.pc, 'good');
+  if (changed && hasVideoSender(call.pc)) {
+    toast(changed === 'good' ? '📈 Connexion meilleure : image de nouveau en bonne qualité'
+      : changed === 'poor' ? '📉 Connexion faible : image très allégée pour éviter les coupures'
+        : '📉 Image allégée pour éviter les coupures');
+  }
+  showCallQuality(level, m);
+}
+
+// ---------- 🔄 Qualité de l'image adaptée à la connexion ----------
+// Ce que j'envoie : débit maximum, résolution divisée par…, images par seconde
+const VIDEO_STEPS = {
+  good: { maxBitrate: 1500000, scaleResolutionDownBy: 1, maxFramerate: 30 },
+  fair: { maxBitrate: 500000, scaleResolutionDownBy: 1.5, maxFramerate: 24 },
+  poor: { maxBitrate: 150000, scaleResolutionDownBy: 3, maxFramerate: 12 },
+};
+const Q_ORDER = { good: 0, fair: 1, poor: 2 };
+const hasVideoSender = (pc) => !!pc?.getSenders().some((s) => s.track?.kind === 'video');
+// Décide sans changer sans arrêt : on baisse après 2 mesures moins bonnes, on remonte d'un cran après 3 meilleures.
+// Renvoie le nouveau niveau, ou null si rien ne change.
+function adaptVideo(st, level) {
+  if (!level) return null;
+  const cur = st.v || 'good';
+  if (Q_ORDER[level] > Q_ORDER[cur]) {
+    st.up = 0;
+    st.down = (st.down || 0) + 1;
+    if (st.down >= 2) { st.down = 0; st.v = level; return level; }
+  } else if (Q_ORDER[level] < Q_ORDER[cur]) {
+    st.down = 0;
+    st.up = (st.up || 0) + 1;
+    if (st.up >= 3) { st.up = 0; st.v = cur === 'poor' ? 'fair' : 'good'; return st.v; }
+  } else {
+    st.up = st.down = 0;
+  }
+  return null;
+}
+async function applyVideoLevel(pc, level) {
+  for (const s of pc?.getSenders() || []) {
+    if (s.track?.kind !== 'video') continue;
+    const p = s.getParameters();
+    if (!p.encodings?.length) p.encodings = [{}];
+    Object.assign(p.encodings[0], VIDEO_STEPS[level]);
+    await s.setParameters(p).catch((e) => console.warn('Qualité vidéo :', e.message));
+  }
 }
 // Appel de groupe : un rond de couleur devant le nom de chacun
 async function updateGroupQuality() {
@@ -6532,6 +6584,11 @@ async function updateGroupQuality() {
       const m = await measureQuality(p.pc, p.qPrev);
       p.qPrev = m;
       const level = qualityLevel(m);
+      // 🔄 l'image que J'envoie à cette personne s'adapte à notre connexion à tous les deux
+      p.vq ||= {};
+      const changed = adaptVideo(p.vq, level);
+      if (p.vq.v && p.vq.v !== 'good') await applyVideoLevel(p.pc, p.vq.v);
+      else if (changed) await applyVideoLevel(p.pc, 'good');
       const name = $('#gcallGrid').querySelector(`[data-id="${id}"] .tile-name`);
       if (!name) continue;
       let dot = name.querySelector('.tile-net');

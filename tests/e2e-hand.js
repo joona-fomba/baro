@@ -100,6 +100,11 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await bo.ev(`[...$('#gcallRing').querySelectorAll('button')].find((x) => x.textContent === 'Rejoindre').click(); 0`);
   await assert(await waitFor(bl, `[...gc.peers.values()].some((p) => p.pc.connectionState === 'connected')`, 20000), 'appel de groupe connecté');
   await assert(await waitFor(bl, `$('#gcallGrid').querySelector('[data-id="${b.user.id}"] .tile-net')?.dataset.q === 'good'`, 10000), `📶 groupe : 🟢 devant le nom d'omar (« ${await bl.ev(`$('#gcallGrid').querySelector('[data-id="${b.user.id}"] .tile-name')?.textContent`)} »)`);
+  // 🔄 en groupe aussi : l'image envoyée à une personne mal connectée est allégée
+  const gEnc = await bl.ev(`(async () => { const p = gc.peers.get('${b.user.id}'); p.vq = { v: 'poor' }; await updateGroupQuality();
+    return p.pc.getSenders().find((s) => s.track?.kind === 'video').getParameters().encodings[0].maxBitrate; })()`);
+  await assert(gEnc === 150000, `groupe : image allégée pour omar quand sa connexion est faible (${gEnc / 1000} kbit/s)`);
+  await bl.ev(`gc.peers.get('${b.user.id}').vq = { v: 'good' }; 0`);
   await assert(await bo.ev(shown('#gcHand')) && await bo.ev(`$('#gcHand').textContent === '✋' && $('#gcHand').title === 'Lever la main'`), 'bouton ✋ « Lever la main »');
 
   // omar lève la main

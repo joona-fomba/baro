@@ -148,6 +148,25 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(await bl.ev(`$('#callQuality').textContent === '🔴 Connexion faible' && $('#callQuality').classList.contains('q-poor')`), 'connexion faible : pastille rouge');
   await assert(await bl.ev(`$('#toast').textContent.includes('coupe ta caméra')`), 'et le conseil « coupe ta caméra (📷) pour garder un bon son »');
   await shot(bl, 'cmore-qualite-faible.png');
+
+  // 🔄 Image adaptée à la connexion
+  await assert(await bl.ev(`(() => { const s = {}; return JSON.stringify(['poor', 'poor', 'good', 'good', 'good', 'good', 'good', 'good'].map((l) => adaptVideo(s, l))); })()`)
+    === JSON.stringify([null, 'poor', null, null, 'fair', null, null, 'good']), 'baisse après 2 mauvaises mesures, remonte d\'un cran après 3 bonnes (pas de changements sans arrêt)');
+  const w0 = await bo.ev(`$('#remoteVideo').videoWidth`);
+  const fake = `{ rtt: 1.2, loss: 0.15 }`;
+  await bl.ev(`(async () => { await onCallQuality('poor', ${fake}); await onCallQuality('poor', ${fake}); return 0; })()`);
+  const enc = () => bl.ev(`JSON.stringify(call.pc.getSenders().find((s) => s.track?.kind === 'video').getParameters().encodings[0])`);
+  const e1 = JSON.parse(await enc());
+  await assert(e1.maxBitrate === 150000 && e1.scaleResolutionDownBy === 3 && e1.maxFramerate === 12, `connexion faible : lena envoie une image allégée (${e1.maxBitrate / 1000} kbit/s, résolution ÷3, 12 images/s)`);
+  await assert(await bl.ev(`$('#toast').textContent.includes('image très allégée pour éviter les coupures') && $('#callQuality').textContent.includes('📉 image allégée')`), 'lena est prévenue (« 📉 image allégée »)');
+  await assert(await waitFor(bo, `$('#remoteVideo').videoWidth > 0 && $('#remoteVideo').videoWidth < ${w0}`, 15000), `omar reçoit toujours la vidéo, plus petite (${w0} → ${await bo.ev(`$('#remoteVideo').videoWidth`)} pixels de large)`);
+  await bl.ev(`(async () => { for (let i = 0; i < 3; i++) await onCallQuality('good', { rtt: 0.05, loss: 0 }); return 0; })()`);
+  await assert(JSON.parse(await enc()).maxBitrate === 500000, 'la connexion revient : on remonte d\'un cran (moyenne)');
+  await bl.ev(`(async () => { for (let i = 0; i < 3; i++) await onCallQuality('good', { rtt: 0.05, loss: 0 }); return 0; })()`);
+  const e3 = JSON.parse(await enc());
+  await assert(e3.maxBitrate === 1500000 && e3.scaleResolutionDownBy === 1, 'puis bonne qualité');
+  await assert(await bl.ev(`$('#toast').textContent.includes('📈 Connexion meilleure') && !$('#callQuality').textContent.includes('allégée')`), '« 📈 Connexion meilleure : image de nouveau en bonne qualité »');
+  await assert(await waitFor(bo, `$('#remoteVideo').videoWidth >= ${w0}`, 15000), `omar retrouve la grande image (${await bo.ev(`$('#remoteVideo').videoWidth`)} pixels)`);
   await assert(await bl.ev(`call.pc.connectionState === 'connected' && $('#remoteVideo').srcObject.getAudioTracks().length === 1`), 'le son continue (même appel, pas de coupure)');
   await shot(bl, 'cmore-video-deux-cotes.png');
   await bl.ev(`$('#hangupBtn').click(); 0`);
