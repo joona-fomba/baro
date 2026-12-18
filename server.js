@@ -879,9 +879,17 @@ function acceptInvite(code, uid, isNew) {
   return { inviter, already: false };
 }
 
+// Baro est-il à l'écran sur au moins un appareil de cette personne ?
+// (Sur un téléphone, Baro reste connecté un moment en arrière-plan : connecté ne veut pas dire « en train de regarder ».)
+function isWatching(userId) {
+  const ids = io.sockets.adapter.rooms.get('u:' + userId);
+  if (!ids) return false;
+  for (const id of ids) if (io.sockets.sockets.get(id)?.visible !== false) return true;
+  return false;
+}
 function pushTo(userId, { title, body, tag, url, icon }) {
   const user = userById(userId);
-  if (!user || user.banned || online.has(userId)) return;
+  if (!user || user.banned || isWatching(userId)) return;
   const payload = JSON.stringify({ title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon });
   db.pushSubs
     .filter((s) => s.userId === userId)
@@ -958,6 +966,9 @@ io.on('connection', (socket) => {
         reply({ error: e.message });
       }
     });
+
+  // 🔔 Le téléphone dit si Baro est à l'écran ou en arrière-plan (pour savoir s'il faut une notification)
+  socket.on('presence:visible', (data) => { socket.visible = data?.visible !== false; });
 
   const requireFriend = (id) => {
     if (!areFriends(uid, id)) throw new Error("Cette personne n'est pas dans tes amis");
@@ -2106,6 +2117,10 @@ io.on('connection', (socket) => {
       socket.emit('call:signal', { from: to, type: 'unavailable' });
       pushTo(to, { title: '📹 Appel manqué', body: `${uname(uid)} a essayé de t'appeler`, tag: 'call:' + uid, url: '/?c=u:' + uid });
       return;
+    }
+    // Baro connecté mais en arrière-plan (autre appli, écran éteint) : on fait aussi sonner par une notification
+    if (type === 'offer') {
+      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid });
     }
     toUsers(to).emit('call:signal', { from: uid, type, payload });
   });

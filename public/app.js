@@ -823,6 +823,15 @@ function logoutLocal() {
 }
 
 // ---------- Socket ----------
+// 🔔 Dire au serveur si Baro est à l'écran : quand il est en arrière-plan (autre appli, écran éteint),
+// le serveur envoie les notifications, même si Baro est encore connecté (Wi-Fi ou 4G)
+function sendVisibility() {
+  if (socket?.connected) socket.emit('presence:visible', { visible: document.visibilityState === 'visible' });
+}
+document.addEventListener('visibilitychange', sendVisibility);
+window.addEventListener('pagehide', () => { if (socket?.connected) socket.emit('presence:visible', { visible: false }); });
+window.addEventListener('pageshow', sendVisibility);
+
 function connect() {
   socket = io({ auth: { token: state.token } });
 
@@ -830,6 +839,7 @@ function connect() {
     if (err.message === 'unauthorized') logoutLocal();
   });
   socket.on('connect', async () => {
+    sendVisibility(); // (reconnexion en arrière-plan : le serveur doit savoir qu'on ne regarde pas)
     E2E.readyFor = null; // (ré)enregistre la clé de l'appareil à chaque connexion
     try {
       await refresh();
@@ -1320,7 +1330,7 @@ function openSettings() {
   showModal('⚙️ Paramètres', [h('div', { class: 'settings-list' },
     item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
-    item('changeAvatar', '📷 Changer ma photo', changeMyAvatar),
+    item('changeAvatar', '📷 Changer la photo de profil', changeMyAvatar),
     item('logoutBtn', '🚪 Se déconnecter', logout),
     item('deleteAccount', '🗑️ Supprimer mon compte', deleteMyAccount, 'danger'))]);
 }
@@ -3675,6 +3685,9 @@ function onRead({ by, peer, group: gid, at }) {
 // (Quand Baro est fermé, c'est le serveur qui envoie une notification push.)
 async function notify(title, body, key) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  // Notifications activées et serveur joignable : il sait que Baro est en arrière-plan et envoie
+  // lui-même la notification (même si le téléphone endort Baro) → pas de doublon
+  if (pushOn && socket?.connected) return;
   const options = { body, tag: key, data: { url: '/?c=' + key } };
   const reg = await swReady;
   if (reg) reg.showNotification(title, options); // le clic est géré par le service worker
