@@ -256,7 +256,8 @@ function callState(gid) {
   const c = calls.get(gid);
   // recording : 🔴 participants en train d'enregistrer l'appel (tout le monde le voit, même en arrivant après)
   // hands : ✋ mains levées, dans l'ordre (la première levée d'abord)
-  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio, recording: c?.recording ? [...c.recording] : [], hands: c?.hands || [] };
+  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio, recording: c?.recording ? [...c.recording] : [], hands: c?.hands || [],
+    micOff: c?.micOff ? [...c.micOff] : [] }; // 🔇 micros coupés
 }
 function emitCallState(g, extra = []) {
   toUsers(...new Set([...g.members, ...extra])).emit('gcall:state', callState(g.id));
@@ -268,6 +269,7 @@ function leaveCall(gid, userId) {
   c.participants.delete(userId);
   c.recording?.delete(userId); // (son enregistrement s'arrête avec son départ)
   if (c.hands) c.hands = c.hands.filter((i) => i !== userId); // (sa main se baisse)
+  c.micOff?.delete(userId);
   // Prévient les autres participants et la personne elle-même (utile si elle a été retirée du groupe)
   toUsers(userId, ...c.participants.keys()).emit('gcall:left', { groupId: gid, userId });
   const g = groupById(gid);
@@ -1854,6 +1856,43 @@ io.on('connection', (socket) => {
     if (up) hands.push(uid);
     c.hands = hands;
     emitCallState(g);
+    return {};
+  });
+  // 🔇 Mon micro est coupé / rallumé (tout le monde voit 🔇 sur ma vignette)
+  on('gcall:mic', ({ groupId, on: micOn }) => {
+    const c = calls.get(groupId);
+    const g = groupById(groupId);
+    if (!c || !g || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    limit('signal');
+    if (!c.micOff) c.micOff = new Set();
+    if (micOn) c.micOff.delete(uid); else c.micOff.add(uid);
+    emitCallState(g);
+    return {};
+  });
+
+  // 👑 Un administrateur du groupe, présent dans l'appel, agit sur un autre participant
+  const callAdminTarget = (groupId, userId) => {
+    const c = calls.get(groupId);
+    const g = groupById(groupId);
+    if (!c || !g || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    if (!g.admins.includes(uid)) throw new Error('Seuls les administrateurs du groupe peuvent faire ça');
+    if (userId === uid || !c.participants.has(userId)) throw new Error("Cette personne n'est pas dans l'appel");
+    limit('signal');
+    return { c, g };
+  };
+  // ✋ Baisser la main de quelqu'un
+  on('gcall:lowerHand', ({ groupId, userId }) => {
+    const { c, g } = callAdminTarget(groupId, userId);
+    if (!(c.hands || []).includes(userId)) return {};
+    c.hands = c.hands.filter((i) => i !== userId);
+    io.to(c.participants.get(userId)).emit('gcall:admin', { groupId, by: uid, action: 'hand' });
+    emitCallState(g);
+    return {};
+  });
+  // 🔇 Couper le micro de quelqu'un (son appli le coupe ; il peut le rallumer lui-même)
+  on('gcall:muteUser', ({ groupId, userId }) => {
+    const { c } = callAdminTarget(groupId, userId);
+    io.to(c.participants.get(userId)).emit('gcall:admin', { groupId, by: uid, action: 'mute' });
     return {};
   });
   // ⏺️ Enregistrement d'un appel de groupe : il se fait sur l'appareil de celui qui enregistre,

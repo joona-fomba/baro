@@ -707,6 +707,9 @@ textarea.details:focus { border-color: var(--brand); }
 @keyframes handIn { from { transform: scale(.4); opacity: 0; } }
 .tile.hand-up { outline: 3px solid #f5b301; outline-offset: -3px; } /* (dessiné par-dessus la vidéo) */
 .round.hand-on { background: #f5b301; }
+/* 🔇 micro coupé, 👑 actions d'un admin sur une vignette */
+.tile-mic { position: absolute; left: 8px; top: 8px; z-index: 1; background: rgba(0,0,0,.6); border-radius: 50%; width: 30px; height: 30px; display: grid; place-items: center; font-size: 15px; }
+.tile-admin { position: absolute; right: 8px; bottom: 8px; z-index: 1; background: rgba(0,0,0,.6); color: #fff; border-radius: 50%; width: 34px; height: 34px; font-size: 20px; line-height: 1; }
 .gcall-actions { display: flex; justify-content: center; gap: 20px; padding: 16px; flex: none; }
 .gcall-ring { position: fixed; right: 20px; bottom: 20px; z-index: 70; background: var(--panel); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.25); display: flex; align-items: center; gap: 12px; padding: 14px 16px; max-width: calc(100vw - 40px); animation: pop .25s ease-out; }
 .gcall-ring .body { min-width: 0; }

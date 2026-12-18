@@ -909,13 +909,15 @@ function connect() {
   socket.on('gcall:ring', ({ groupId, from, audio }) => {
     if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from, audio);
   });
-  socket.on('gcall:state', ({ groupId, participants, audio, recording = [], hands = [] }) => {
+  socket.on('gcall:admin', onGcAdmin); // 👑 un admin a coupé mon micro / baissé ma main
+  socket.on('gcall:state', ({ groupId, participants, audio, recording = [], hands = [], micOff = [] }) => {
     const g = group(groupId);
     if (g) {
       g.call = participants;
       g.callAudio = !!audio;
       g.callRecording = recording; // 🔴 qui enregistre l'appel
       g.callHands = hands; // ✋ mains levées
+      g.callMicOff = micOff; // 🔇
       renderChats();
       if (state.active?.key === g.key) renderChatHead();
     }
@@ -925,6 +927,7 @@ function connect() {
       for (const id of recording) if (id !== state.me.id && !before.includes(id)) toast(`🔴 ${memberName(g || {}, id)} enregistre l'appel`);
       gc.recording = recording;
       renderRecBadges();
+      gc.micOff = micOff;
       onHands(hands);
     }
     if (!participants.length && gc.ringing === groupId) hideRing();
@@ -6937,6 +6940,7 @@ async function joinGroupCall(groupId, audio = false) {
   $('#gcRec').classList.toggle('hidden', !canRecordCall()); // ⏺️
   gc.recording = group(groupId)?.callRecording || [];
   gc.hands = group(groupId)?.callHands || [];
+  gc.micOff = group(groupId)?.callMicOff || [];
   renderRecBadges();
   $('#groupCall').classList.remove('hidden');
   addTile(state.me.id, gc.stream, true);
@@ -6966,6 +6970,7 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.audio = false;
   gc.recording = [];
   gc.hands = [];
+  gc.micOff = [];
   $('#gcHand').classList.remove('hand-on');
   $('#gcRec').classList.add('hidden');
   renderRecBadges();
@@ -7084,12 +7089,53 @@ function renderCallTitle() {
 }
 
 $('#gcLeave').onclick = () => leaveGroupCall(true);
-$('#gcMic').onclick = () => {
+// on : rallumer (true) ou couper (false) mon micro ; les autres voient 🔇 sur ma vignette
+function setGcMic(on) {
   const t = gc.stream?.getAudioTracks()[0];
   if (!t) return;
-  t.enabled = !t.enabled;
-  $('#gcMic').classList.toggle('off', !t.enabled);
+  t.enabled = on;
+  $('#gcMic').classList.toggle('off', !on);
+  if (gc.groupId) emit('gcall:mic', { groupId: gc.groupId, on }).catch(() => {});
+}
+$('#gcMic').onclick = () => {
+  const t = gc.stream?.getAudioTracks()[0];
+  if (t) setGcMic(!t.enabled);
 };
+
+// 👑 Administrateur du groupe : actions sur un participant (bouton ⋯ de sa vignette)
+const isGcAdmin = () => !!group(gc.groupId)?.admins.includes(state.me?.id);
+function openTileAdmin(id) {
+  const g = group(gc.groupId);
+  if (!g || !isGcAdmin()) return;
+  const name = memberName(g, id);
+  const act = (ev, done) => async () => {
+    try {
+      await emit(ev, { groupId: gc.groupId, userId: id });
+      closeModal();
+      toast(done);
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  const hand = (gc.hands || []).includes(id), muted = (gc.micOff || []).includes(id);
+  modalRender = null;
+  showModal(`👑 ${name}`, [h('div', { class: 'settings-list' },
+    hand ? h('button', { type: 'button', id: 'admLowerHand', onclick: act('gcall:lowerHand', `✋ Main de ${name} baissée`) }, '✋ Baisser sa main') : null,
+    !muted ? h('button', { type: 'button', id: 'admMute', onclick: act('gcall:muteUser', `🔇 Micro de ${name} coupé`) }, '🔇 Couper son micro') : null),
+  !hand && muted ? h('p', { class: 'placeholder', id: 'admNothing' }, `Sa main est baissée et son micro déjà coupé.`) : null,
+  h('p', { class: 'muted', style: 'font-size:13px;margin:10px 4px 0' }, 'Cette personne est prévenue, et peut rallumer son micro quand elle veut.')]);
+}
+// Ce qu'un administrateur vient de faire sur moi
+function onGcAdmin({ groupId, by, action }) {
+  if (groupId !== gc.groupId) return;
+  const who = memberName(group(groupId) || {}, by);
+  if (action === 'mute') {
+    setGcMic(false);
+    toast(`🔇 ${who} (admin) a coupé ton micro · touche 🎙 pour le rallumer`);
+  } else if (action === 'hand') {
+    toast(`✋ ${who} (admin) a baissé ta main`);
+  }
+}
 $('#gcCam').onclick = () => {
   const t = gc.stream?.getVideoTracks()[0];
   if (!t) return;
@@ -7102,6 +7148,15 @@ function renderHands() {
   for (const tile of $('#gcallGrid').querySelectorAll('.tile')) {
     const i = hands.indexOf(tile.dataset.id);
     tile.classList.toggle('hand-up', i >= 0);
+    // 🔇 micro coupé, et 👑 bouton ⋯ des administrateurs sur les vignettes des autres
+    const id = tile.dataset.id, mine = id === state.me?.id;
+    const off = (gc.micOff || []).includes(id);
+    let mic = tile.querySelector('.tile-mic');
+    if (off && !mic) tile.append(h('div', { class: 'tile-mic', title: 'Micro coupé' }, '🔇'));
+    if (!off) mic?.remove();
+    let adm = tile.querySelector('.tile-admin');
+    if (!mine && isGcAdmin() && !adm) tile.append(h('button', { type: 'button', class: 'tile-admin', title: 'Actions (administrateur)', 'aria-label': 'Actions (administrateur)', onclick: () => openTileAdmin(id) }, '⋯'));
+    if ((mine || !isGcAdmin()) && adm) adm.remove();
     let badge = tile.querySelector('.tile-hand');
     if (i < 0) { badge?.remove(); continue; }
     if (!badge) { badge = h('div', { class: 'tile-hand' }); tile.append(badge); }

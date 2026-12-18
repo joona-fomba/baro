@@ -135,6 +135,37 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(/pas dans cet appel/.test(r.error || ''), "hors de l'appel : impossible");
   ss.close();
 
+  // ==================== 👑 Un admin baisse la main / coupe le micro ====================
+  const tileSel = (id) => `$('#gcallGrid').querySelector('[data-id="${id}"]')`;
+  await assert(await bl.ev(`!!${tileSel(b.user.id)}.querySelector('.tile-admin')`), 'lena (admin) : bouton ⋯ sur la vignette d\'omar');
+  await assert(await bo.ev(`!${tileSel(a.user.id)}.querySelector('.tile-admin')`), 'omar (pas admin) : pas de bouton ⋯');
+  await bo.ev(`$('#gcHand').click(); 0`);
+  await waitFor(bl, `${badge(b.user.id)} === '✋'`);
+  await bl.ev(`${tileSel(b.user.id)}.querySelector('.tile-admin').click(); 0`);
+  await assert(await waitFor(bl, `$('#modal h2').textContent === '👑 omar' && !!$('#modal #admLowerHand') && !!$('#modal #admMute')`), '⋯ : « ✋ Baisser sa main » et « 🔇 Couper son micro »');
+  await shot(bl, 'hand-admin.png');
+  await bl.ev(`$('#modal #admLowerHand').click(); 0`);
+  await assert(await waitFor(bo, `!$('#gcHand').classList.contains('hand-on')`) && await waitFor(bl, `${badge(b.user.id)} === ''`), 'lena baisse la main d\'omar');
+  await assert(await waitFor(bo, `$('#toast').textContent.includes('✋ lena (admin) a baissé ta main')`), 'omar est prévenu : « ✋ lena (admin) a baissé ta main »');
+  await bl.ev(`${tileSel(b.user.id)}.querySelector('.tile-admin').click(); 0`);
+  await waitFor(bl, `!!$('#modal #admMute')`);
+  await assert(await bl.ev(`!$('#modal #admLowerHand')`), 'main déjà baissée : plus ce choix');
+  await bl.ev(`$('#modal #admMute').click(); 0`);
+  await assert(await waitFor(bo, `gc.stream.getAudioTracks()[0].enabled === false && $('#gcMic').classList.contains('off')`), 'lena coupe le micro d\'omar : son micro est vraiment coupé');
+  await assert(await waitFor(bo, `$('#toast').textContent.includes('🔇 lena (admin) a coupé ton micro')`), 'omar est prévenu (et peut le rallumer)');
+  await assert(await waitFor(bl, `!!${tileSel(b.user.id)}.querySelector('.tile-mic')`), 'tout le monde voit 🔇 sur la vignette d\'omar');
+  await shot(bl, 'hand-micro-coupe.png');
+  await bo.ev(`$('#gcMic').click(); 0`);
+  await assert(await waitFor(bo, `gc.stream.getAudioTracks()[0].enabled === true`) && await waitFor(bl, `!${tileSel(b.user.id)}.querySelector('.tile-mic')`), 'omar rallume son micro : le 🔇 disparaît');
+  // Un membre qui n'est pas admin ne peut pas
+  const s2 = await sock(c.token);
+  await call(s2, 'gcall:join', { groupId: gid, audio: false });
+  const nm = await call(s2, 'gcall:muteUser', { groupId: gid, userId: b.user.id });
+  await assert(/administrateurs/.test(nm.error || ''), `sami (pas admin) : « ${nm.error} »`);
+  const nh = await call(s2, 'gcall:lowerHand', { groupId: gid, userId: b.user.id });
+  await assert(/administrateurs/.test(nh.error || ''), 'ni baisser la main des autres');
+  await call(s2, 'gcall:leave', { groupId: gid });
+  s2.close();
   // omar lève la main puis quitte : tout se remet à zéro chez lui
   await bo.ev(`$('#gcHand').click(); 0`);
   await waitFor(bl, `${badge(b.user.id)} === '✋'`);
