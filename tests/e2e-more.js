@@ -99,10 +99,11 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await bl.ev(`$('#chatMenuBtn').click(); 0`);
   await assert(await waitFor(bl, `!!$('#modal #moreBtn') && $('#modal #moreBtn').textContent === '➕ Plus'`), 'options de la discussion : « ➕ Plus »');
   await assert(await bl.ev(`![...document.querySelectorAll('#modal .sheet-action')].some((x) => /Signaler|Bloquer|Vérifier le chiffrement/.test(x.textContent))`), 'Signaler, Bloquer et Vérifier ne sont plus mélangés aux autres options');
+  await assert(await bl.ev(`![...document.querySelectorAll('#modal .sheet-action')].some((x) => x.textContent.includes('Retirer de mes amis'))`), '« Retirer de mes amis » non plus');
   await bl.ev(`$('#modal #moreBtn').click(); 0`);
   await assert(await waitFor(bl, `$('#modal h2').textContent === '➕ Plus · omar'`), 'la liste « ➕ Plus » s\'ouvre');
   const items = await bl.ev(`[...document.querySelectorAll('#modal .settings-list button')].map((x) => x.textContent).join(' | ')`);
-  await assert(items === '⚠️ Signaler | 🚫 Bloquer | 🗑️ Retirer la discussion | 🔒 Vérifier le chiffrement', `dedans : ${items}`);
+  await assert(items === '⚠️ Signaler | 🚫 Bloquer | 🗑️ Retirer la discussion | 👋 Retirer de mes amis | 🔒 Vérifier le chiffrement', `dedans : ${items}`);
   await shot(bl, 'more-liste.png');
   await bl.ev(`$('#modal #moreSafety').click(); 0`);
   await assert(await waitFor(bl, `$('#modal').textContent.includes('omar') && !$('#modal #moreSafety')`), '🔒 Vérifier le chiffrement : ouvre la vérification');
@@ -144,11 +145,17 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(!!r.error, 'impossible avec quelqu\'un qui n\'est pas un ami');
   sl.close();
 
-  // ==================== 🚫 Bloquer ====================
+  // ==================== 👋 Retirer de mes amis ====================
+  const omarUser = await bl.ev(`({ id: friend('${b.user.id}').id, username: 'omar' })`);
   await bl.ev(`window.confirm = () => true; openMoreActions(friend('${b.user.id}')); 0`);
+  await bl.ev(`$('#modal #moreUnfriend').click(); 0`);
+  await assert(await waitFor(bl, `!friend('${b.user.id}')`) && await waitFor(bo, `!friend('${a.user.id}')`), '👋 Retirer de mes amis : ils ne sont plus amis');
+  await bl.ev(`openMoreActions(${JSON.stringify(omarUser)}); 0`);
+  await assert(await waitFor(bl, `!!$('#modal #moreBlock') && !$('#modal #moreUnfriend') && !$('#modal #moreRemove')`), 'plus ami : Signaler, Bloquer et Vérifier restent');
+
+  // ==================== 🚫 Bloquer ====================
   await bl.ev(`$('#modal #moreBlock').click(); 0`);
   await assert(await waitFor(bl, `isBlocked('${b.user.id}')`), '🚫 Bloquer : omar est bloqué');
-  await assert(await waitFor(bo, `!friend('${a.user.id}')`), 'chez omar, lena n\'est plus son amie');
 
   console.log('\nTOUT PASSE (liste « Plus » : signaler, bloquer, retirer la discussion, vérifier le chiffrement)');
   await cleanup();

@@ -1693,9 +1693,8 @@ function openUserSheet(user, groupId = null) {
   if (friend(user.id)) {
     if (!groupId) actions.push(galleryRow(friend(user.id)), wallpaperRow(friend(user.id)), scheduleRow(friend(user.id)), ephemeralRow(friend(user.id)), muteRow(friend(user.id)), archiveRow(friend(user.id)), statusMuteRow(user));
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChatFromFriends(user.id); } }, '💬 Envoyer un message'));
-    actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); removeFriend(user); } }, '👋 Retirer de mes amis'));
   }
-  // ➕ Plus : Signaler, Bloquer, Retirer la discussion, Vérifier le chiffrement
+  // ➕ Plus : Signaler, Bloquer, Retirer la discussion, Retirer de mes amis, Vérifier le chiffrement
   actions.push(h('button', { type: 'button', id: 'moreBtn', class: 'sheet-action', onclick: () => openMoreActions(user, groupId) }, '➕ Plus'));
   const fresh = friend(user.id) || user; // la phrase la plus récente
   showModal(user.username, [h('div', { class: 'sheet-head' }, zoomUser(fresh, 72), h('div', { class: 'name' }, user.username),
@@ -3662,6 +3661,7 @@ function openMoreActions(user, groupId = null) {
       ? h('button', { type: 'button', id: 'moreBlock', onclick: async () => { if (await unblock(user)) closeModal(); } }, '✅ Débloquer')
       : h('button', { type: 'button', id: 'moreBlock', class: 'danger', onclick: async () => { if (await block(user)) closeModal(); } }, '🚫 Bloquer'),
     c && !groupId ? h('button', { type: 'button', id: 'moreRemove', class: 'danger', onclick: () => removeConv(c) }, '🗑️ Retirer la discussion') : null,
+    c ? h('button', { type: 'button', id: 'moreUnfriend', class: 'danger', onclick: () => { closeModal(); removeFriend(user); } }, '👋 Retirer de mes amis') : null,
     h('button', { type: 'button', id: 'moreSafety', onclick: () => openSafety(user) }, '🔒 Vérifier le chiffrement'))],
   back);
 }
