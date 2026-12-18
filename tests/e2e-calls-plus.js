@@ -136,7 +136,7 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   // ==================== 📞 Appel audio ====================
   await bl.ev(`openChat('u:${b.user.id}'); 0`);
   await waitFor(bl, `state.active?.key === 'u:${b.user.id}'`);
-  await assert(await bl.ev(`!$('#audioCallBtn').classList.contains('hidden') && $('#audioCallBtn').textContent === '📞'`), 'bouton 📞 (appel audio) à côté de 📹 dans la discussion');
+  await assert(await bl.ev(`!$('#callMenuBtn').classList.contains('hidden') && $('#audioCallBtn').textContent === '📞'`), 'bouton 📞 « Appeler » dans la discussion (appel audio dans sa liste)');
   await shot(bl, 'cplus-entete.png');
   await bl.ev(`$('#audioCallBtn').click(); 0`);
   await assert(await waitFor(bo, incoming('Appel audio entrant'), 15000), 'omar reçoit « Appel audio entrant… »');
@@ -232,7 +232,7 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   // groupe : pas de 📞, et fond pour toutes les discussions
   await bl.ev(`openChat('g:${gid}'); 0`);
   await waitFor(bl, `state.active?.key === 'g:${gid}'`);
-  await assert(await bl.ev(`!$('#audioCallBtn').classList.contains('hidden') && $('#audioCallBtn').title === 'Appel audio de groupe'`), 'groupe : le bouton 📞 lance un appel audio de groupe');
+  await assert(await bl.ev(`!$('#callMenuBtn').classList.contains('hidden') && $('#audioCallBtn').title === 'Appel audio de groupe'`), 'groupe : la liste 📞 lance un appel audio de groupe');
   await assert(await waitFor(bl, `$('#messages').style.background === ''`), 'le groupe garde le fond par défaut');
   await bl.ev(`openWallpaper(group('${gid}')); 0`);
   await waitFor(bl, `!!$('#wallAll')`);

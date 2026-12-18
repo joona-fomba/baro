@@ -102,8 +102,9 @@
         <button type="button" id="backBtn" class="icon-btn back" title="Retour">←</button>
         <div id="chatPeer" class="peer" title="Infos"></div>
         <button type="button" id="msgSearchBtn" class="icon-btn" title="Rechercher dans la discussion">🔍</button>
-        <button type="button" id="audioCallBtn" class="icon-btn" title="Appel audio">📞</button>
-        <button type="button" id="callBtn" class="icon-btn" title="Appel vidéo">📹</button>
+        <button type="button" id="callMenuBtn" class="icon-btn" title="Appeler" aria-label="Appeler (vidéo, audio, enregistré)">📞</button>
+        <button type="button" id="audioCallBtn" class="icon-btn hidden" title="Appel audio">📞</button>
+        <button type="button" id="callBtn" class="icon-btn hidden" title="Appel vidéo">📹</button>
         <button type="button" id="chatMenuBtn" class="icon-btn" title="Options">⋮</button>
       </header>
       <div id="msgSearchBar" class="search-bar hidden">
@@ -180,11 +181,13 @@
   <video id="remoteVideo" autoplay playsinline></video>
   <video id="localVideo" autoplay playsinline muted></video>
   <div class="call-info" id="callInfo"></div>
+  <div id="recBadge" class="rec-badge hidden"></div>
   <div class="call-actions">
     <button type="button" id="toggleMic" class="round" title="Micro">🎙</button>
     <button type="button" id="toggleCam" class="round" title="Caméra">📷</button>
     <button type="button" id="flipCam" class="round hidden" title="Caméra avant / arrière" aria-label="Changer de caméra (avant / arrière)">🔄</button>
     <button type="button" id="toVideoBtn" class="round hidden" title="Passer en vidéo" aria-label="Passer en vidéo (allumer ma caméra)">📹</button>
+    <button type="button" id="recBtn" class="round hidden" title="Enregistrer l'appel" aria-label="Enregistrer l'appel sur cet appareil">⏺️</button>
     <button type="button" id="speakerBtn" class="round hidden" title="Sortie du son" aria-label="Choisir la sortie du son (haut-parleur, casque…)">🔊</button>
     <button type="button" id="acceptCall" class="round accept hidden" title="Décrocher">📞</button>
     <button type="button" id="hangupBtn" class="round hangup" title="Raccrocher">✕</button>
@@ -194,12 +197,14 @@
 <!-- Appel vidéo de groupe -->
 <div id="groupCall" class="overlay gcall hidden">
   <header class="gcall-head" id="gcallTitle"></header>
+  <div id="gcRecBadge" class="rec-badge hidden"></div>
   <div id="gcallGrid" class="gcall-grid"></div>
   <div class="gcall-actions">
     <button type="button" id="gcMic" class="round" title="Micro">🎙</button>
     <button type="button" id="gcCam" class="round" title="Caméra">📷</button>
     <button type="button" id="gcFlip" class="round hidden" title="Caméra avant / arrière" aria-label="Changer de caméra (avant / arrière)">🔄</button>
     <button type="button" id="gcLink" class="round" title="Lien d'appel à partager" aria-label="Partager un lien pour rejoindre l'appel">🔗</button>
+    <button type="button" id="gcRec" class="round hidden" title="Enregistrer l'appel" aria-label="Enregistrer l'appel sur cet appareil">⏺️</button>
     <button type="button" id="gcSpeaker" class="round hidden" title="Sortie du son" aria-label="Choisir la sortie du son (haut-parleur, casque…)">🔊</button>
     <button type="button" id="gcLeave" class="round hangup" title="Quitter l'appel">✕</button>
   </div>

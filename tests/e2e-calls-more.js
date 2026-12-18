@@ -177,7 +177,7 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   // ==================== 📞 Appel audio de groupe ====================
   await bl.ev(`openChat('g:${gid}'); 0`);
   await waitFor(bl, `state.active?.key === 'g:${gid}'`);
-  await assert(await bl.ev(shown('#audioCallBtn')) && await bl.ev(`$('#audioCallBtn').title === 'Appel audio de groupe'`), 'groupe : bouton 📞 « Appel audio de groupe »');
+  await assert(await bl.ev(shown('#callMenuBtn')) && await bl.ev(`$('#audioCallBtn').title === 'Appel audio de groupe'`), 'groupe : bouton 📞 « Appel audio de groupe »');
   await bo.ev(`soundLog.length = 0; 0`);
   await bl.ev(`$('#audioCallBtn').click(); 0`);
   await assert(await waitFor(bo, `!$('#gcallRing').classList.contains('hidden') && $('#gcallRing').textContent.includes('📞 lena lance un appel audio')`, 15000), 'omar : « 📞 lena lance un appel audio »');

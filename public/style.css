@@ -436,10 +436,20 @@ body.locked .qr-full { display: none; }
 .round.off { background: rgba(255,255,255,.85); filter: grayscale(1); }
 .round.accept { background: var(--accent); }
 .round.hangup { background: var(--danger); }
-@media (max-width: 420px) { /* 5 boutons (avec 🔄) sur un petit téléphone */
-  #callOverlay .call-actions, #groupCall .gcall-actions { gap: 12px; }
-  #callOverlay .call-actions .round, #groupCall .gcall-actions .round { width: 54px; height: 54px; font-size: 22px; }
+@media (max-width: 420px) { /* 6 boutons (avec 🔄 et ⏺️) sur un petit téléphone */
+  #callOverlay .call-actions, #groupCall .gcall-actions { gap: 10px; }
+  #callOverlay .call-actions .round, #groupCall .gcall-actions .round { width: 50px; height: 50px; font-size: 21px; }
 }
+.call-actions, .gcall-actions { flex-wrap: wrap; padding-left: 10px; padding-right: 10px; }
+/* ⏺️ Enregistrement d'appel */
+.round.rec-on { background: var(--danger); animation: recPulse 1.4s ease-in-out infinite; }
+@keyframes recPulse { 50% { box-shadow: 0 0 0 8px rgba(229, 57, 53, .3); } }
+.rec-badge { position: absolute; top: 16px; left: 16px; max-width: calc(100% - 32px - min(28vw, 220px)); z-index: 2; display: grid; gap: 4px;
+  font-size: 14px; font-weight: 600; color: #fff; }
+.rec-badge span { background: rgba(229, 57, 53, .9); padding: 5px 10px; border-radius: 14px; justify-self: start; }
+#groupCall .rec-badge { position: static; max-width: none; justify-items: center; padding: 0 12px 8px; flex: none; }
+#groupCall .rec-badge span { justify-self: center; }
+.rec-badge.hidden { display: none; }
 
 /* ---------- Groupes ---------- */
 .group-av { background: #8696a0 !important; }

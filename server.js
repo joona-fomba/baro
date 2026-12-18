@@ -254,7 +254,8 @@ const callParticipants = (gid) => (calls.has(gid) ? [...calls.get(gid).participa
 // État de l'appel envoyé aux membres du groupe
 function callState(gid) {
   const c = calls.get(gid);
-  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio };
+  // recording : 🔴 participants en train d'enregistrer l'appel (tout le monde le voit, même en arrivant après)
+  return { groupId: gid, participants: callParticipants(gid), audio: !!c?.audio, recording: c?.recording ? [...c.recording] : [] };
 }
 function emitCallState(g, extra = []) {
   toUsers(...new Set([...g.members, ...extra])).emit('gcall:state', callState(g.id));
@@ -264,6 +265,7 @@ function leaveCall(gid, userId) {
   const c = calls.get(gid);
   if (!c || !c.participants.has(userId)) return;
   c.participants.delete(userId);
+  c.recording?.delete(userId); // (son enregistrement s'arrête avec son départ)
   // Prévient les autres participants et la personne elle-même (utile si elle a été retirée du groupe)
   toUsers(userId, ...c.participants.keys()).emit('gcall:left', { groupId: gid, userId });
   const g = groupById(gid);
@@ -1812,6 +1814,23 @@ io.on('connection', (socket) => {
 
   on('gcall:leave', ({ groupId }) => leaveCall(groupId, uid));
 
+  // ⏺️ Enregistrement d'un appel de groupe : il se fait sur l'appareil de celui qui enregistre,
+  // mais tout le monde est prévenu (pastille 🔴 pendant l'appel + message dans le groupe)
+  on('gcall:rec', ({ groupId, on: rec }) => {
+    const c = calls.get(groupId);
+    const g = groupById(groupId);
+    if (!c || !g || c.participants.get(uid) !== socket.id) throw new Error("Tu n'es pas dans cet appel");
+    limit('signal');
+    if (!c.recording) c.recording = new Set();
+    if (!!rec === c.recording.has(uid)) return {};
+    if (rec) c.recording.add(uid); else c.recording.delete(uid);
+    const m = addSystemMessage(g, uid, rec ? `🔴 ${uname(uid)} enregistre l'appel` : `⏹️ ${uname(uid)} a arrêté d'enregistrer l'appel`);
+    save();
+    toUsers(...g.members).emit('message:new', m);
+    emitCallState(g);
+    return {};
+  });
+
   // Relais de la signalisation WebRTC entre deux participants du même appel (vers le bon appareil)
   socket.on('gcall:signal', ({ groupId, to, type, payload } = {}) => {
     if (!['offer', 'answer', 'ice'].includes(type)) return;
@@ -2266,8 +2285,14 @@ io.on('connection', (socket) => {
   // --- Appels vidéo : le serveur relaie seulement la signalisation WebRTC ---
   socket.on('call:signal', ({ to, type, payload } = {}) => {
     // reoffer / reanswer : renégociation pendant l'appel (📹 passer de l'audio à la vidéo sans raccrocher)
-    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy', 'reoffer', 'reanswer'].includes(type)) return;
+    // rec : ⏺️ « j'enregistre l'appel » / « j'ai arrêté » (l'autre est toujours prévenu)
+    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy', 'reoffer', 'reanswer', 'rec'].includes(type)) return;
     if (!areFriends(uid, to)) return;
+    if (type === 'rec') {
+      if (!allowed('signal')) return;
+      toUsers(to).emit('call:signal', { from: uid, type, payload: { on: !!payload?.on } });
+      return;
+    }
     if (type === 'offer') {
       // Lancer un appel consomme le quota « appels » : on prévient l'appelant s'il est épuisé
       const wait = LIMITS.call[0].take(uid);

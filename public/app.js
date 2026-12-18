@@ -908,15 +908,22 @@ function connect() {
   socket.on('gcall:ring', ({ groupId, from, audio }) => {
     if (!inAnyCall() && !isBlocked(from)) showRing(groupId, from, audio);
   });
-  socket.on('gcall:state', ({ groupId, participants, audio }) => {
+  socket.on('gcall:state', ({ groupId, participants, audio, recording = [] }) => {
     const g = group(groupId);
     if (g) {
       g.call = participants;
       g.callAudio = !!audio;
+      g.callRecording = recording; // 🔴 qui enregistre l'appel
       renderChats();
       if (state.active?.key === g.key) renderChatHead();
     }
-    if (gc.groupId === groupId) renderCallTitle();
+    if (gc.groupId === groupId) {
+      renderCallTitle();
+      const before = gc.recording || [];
+      for (const id of recording) if (id !== state.me.id && !before.includes(id)) toast(`🔴 ${memberName(g || {}, id)} enregistre l'appel`);
+      gc.recording = recording;
+      renderRecBadges();
+    }
     if (!participants.length && gc.ringing === groupId) hideRing();
   });
   socket.on('gcall:joined', ({ groupId, userId }) => {
@@ -2153,6 +2160,9 @@ function renderChatHead() {
     h('div', { class: 'sub', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, sub)));
   peer.classList.add('clickable');
   peer.title = isGroup(c) ? 'Infos du groupe' : 'Options';
+  // 🔍 Pas de bouton de recherche dans une discussion privée (seulement dans les groupes) ;
+  // la recherche globale peut toujours y surligner un mot trouvé
+  $('#msgSearchBtn').classList.toggle('hidden', !isGroup(c));
   $('#callBtn').title = isGroup(c) ? 'Appel vidéo de groupe' : 'Appel vidéo';
   $('#audioCallBtn').title = isGroup(c) ? 'Appel audio de groupe' : 'Appel audio';
 
@@ -3625,6 +3635,15 @@ function openChatActions(c) {
     showModal(convName(fresh), [
       h('div', { class: 'sheet-head' }, zoomConv(fresh, 64), h('div', { class: 'name' }, convName(fresh)),
         !isGroup(fresh) && fresh.about ? h('div', { class: 'sheet-about' }, fresh.about) : null),
+      // 📞 📹 Appeler directement depuis la liste des discussions (appui long), sans ouvrir la discussion
+      ...(isGroup(fresh) || friend(fresh.id) ? [
+        h('button', { type: 'button', class: 'sheet-action', id: 'rowAudioCall',
+          onclick: () => { closeModal(); isGroup(fresh) ? joinGroupCall(fresh.id, true) : startCall(fresh.id, true); } },
+        isGroup(fresh) ? '📞 Appel audio de groupe' : '📞 Appel audio'),
+        h('button', { type: 'button', class: 'sheet-action', id: 'rowVideoCall',
+          onclick: () => { closeModal(); isGroup(fresh) ? joinGroupCall(fresh.id) : startCall(fresh.id, false); } },
+        isGroup(fresh) ? '📹 Appel vidéo de groupe' : '📹 Appel vidéo'),
+      ] : []),
       archiveRow(fresh), muteRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
@@ -6098,7 +6117,13 @@ function createPeer(cfg) {
   };
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') endCall(true, failedMsg());
-    if (pc.connectionState === 'connected' && !call.ready) { call.ready = true; refreshCallLayout(); showSpeakerBtn($('#speakerBtn')); }
+    if (pc.connectionState === 'connected' && !call.ready) {
+      call.ready = true;
+      refreshCallLayout();
+      showSpeakerBtn($('#speakerBtn'));
+      $('#recBtn').classList.toggle('hidden', !canRecordCall()); // ⏺️
+      if (call.autoRec) { call.autoRec = false; startCallRec('call'); } // « Appel vidéo enregistré »
+    }
   };
   // 📹 Renégociation (une caméra s'allume pendant l'appel) : la 1re offre, elle, est faite à la main
   pc.onnegotiationneeded = async () => {
@@ -6275,6 +6300,11 @@ async function onSignal({ from, type, payload }) {
     const f = friend(from);
     endCall(false);
     showBusyNotice(f, payload);
+  } else if (type === 'rec') { // ⏺️ Il enregistre l'appel (ou vient d'arrêter)
+    const on = !!payload?.on;
+    if (on !== !!call.peerRec) toast(`${on ? '🔴' : '⏹️'} ${friend(from)?.username || 'Ton ami'} ${on ? "enregistre l'appel" : "a arrêté d'enregistrer"}`);
+    call.peerRec = on;
+    renderRecBadges();
   } else if (type === 'ice') {
     if (call.pc?.remoteDescription) await call.pc.addIceCandidate(payload).catch(() => {});
     else call.pendingIce.push(payload);
@@ -6324,13 +6354,16 @@ $('#hangupBtn').onclick = () => endCall(true, null, call.incomingOffer && !call.
 
 function endCall(notifyPeer, message, type = 'end') {
   if (notifyPeer && call.peerId && socket) signal(type, null);
+  if (crec?.kind === 'call') stopCallRec(false); // ⏺️ fin de l'appel = fin de l'enregistrement (fichier proposé)
   stopRingtone();
   clearTimeout(call.ringTimer);
   clearInterval(call.clock);
   call.pc?.close();
   call.stream?.getTracks().forEach((t) => t.stop());
   Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null,
-    ready: false, caller: false, makingOffer: false, upgrading: false });
+    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false });
+  $('#recBtn').classList.add('hidden');
+  renderRecBadges();
   $('#remoteVideo').srcObject = null;
   $('#localVideo').srcObject = null;
   $('#callOverlay').classList.add('hidden');
@@ -6353,6 +6386,211 @@ $('#toggleCam').onclick = () => {
   $('#toggleCam').classList.toggle('off', !t.enabled);
 };
 $('#flipCam').onclick = () => switchCamera(call.stream, call.pc ? [call.pc] : [], [$('#localVideo')]);
+
+// ---------- 📞 Liste « Appeler » (bouton du haut de la discussion) ----------
+function openCallMenu() {
+  const c = state.active;
+  if (!c) return;
+  const grp = isGroup(c);
+  modalRender = null;
+  const item = (id, label, action) => h('button', { type: 'button', id, onclick: () => { closeModal(); action(); } }, label);
+  showModal(grp ? '📞 Appel de groupe' : '📞 Appeler ' + convName(c), [
+    h('div', { class: 'settings-list' },
+      item('menuVideoCall', grp ? '📹 Appel vidéo de groupe' : '📹 Appel vidéo', () => $('#callBtn').click()),
+      item('menuAudioCall', grp ? '📞 Appel audio de groupe' : '📞 Appel audio', () => $('#audioCallBtn').click()),
+      canRecordCall() ? item('menuRecCall', '⏺️ Appel vidéo enregistré', () => startRecordedCall(c)) : null),
+    h('p', { class: 'muted', style: 'font-size:13px;margin:10px 4px 0' },
+      canRecordCall()
+        ? "⏺️ L'enregistrement (image et son de tout le monde) est gardé sur ton appareil. Les autres voient « 🔴 enregistre l'appel » tant qu'il dure. Pendant n'importe quel appel, le bouton ⏺️ le lance ou l'arrête."
+        : "⏺️ Ce navigateur ne sait pas enregistrer les appels.")]);
+}
+$('#callMenuBtn').onclick = openCallMenu;
+
+// Appel vidéo qui s'enregistre tout seul dès qu'il est connecté
+async function startRecordedCall(c) {
+  if (isGroup(c)) {
+    await joinGroupCall(c.id);
+    if (gc.groupId === c.id) startCallRec('gc');
+  } else {
+    startCall(c.id, false);
+    if (call.peerId === c.id) call.autoRec = true; // (lancé à la connexion, voir createPeer)
+  }
+}
+
+// ---------- ⏺️ Enregistrer un appel (sur cet appareil) ----------
+// Le son de tout le monde est mélangé (WebAudio) ; l'image est redessinée dans un canevas :
+// à deux, sa vidéo en grand et la mienne en petit ; en groupe, la mosaïque des participants.
+let crec = null; // { kind: 'call'|'gc', mr, chunks, ctx, dest, linked, canvas, draw, t0, timer, video }
+const canRecordCall = () => typeof MediaRecorder !== 'undefined' && !!(window.AudioContext || window.webkitAudioContext);
+const recMime = (video) => (video ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'])
+  .find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+const crecBtn = (kind) => $(kind === 'gc' ? '#gcRec' : '#recBtn');
+
+// Les flux de l'appel (le mien et ceux des autres)
+function crecStreams(kind) {
+  if (kind === 'gc') return [gc.stream, ...[...$('#gcallGrid').querySelectorAll('.tile:not(.mine) video')].map((v) => v.srcObject)].filter(Boolean);
+  return [call.stream, $('#remoteVideo').srcObject].filter(Boolean);
+}
+// Branche sur le mélange le son des personnes arrivées depuis (appel de groupe)
+function crecLinkAudio() {
+  if (!crec) return;
+  for (const s of crecStreams(crec.kind)) for (const t of s.getAudioTracks()) {
+    if (crec.linked.has(t.id) || t.readyState !== 'live') continue;
+    crec.linked.add(t.id);
+    try { crec.ctx.createMediaStreamSource(new MediaStream([t])).connect(crec.dest); } catch (e) { console.warn('Enregistrement :', e); }
+  }
+}
+// Dessine une vidéo dans un rectangle (recadrée pour le remplir)
+function crecDrawVideo(g, v, x, y, w, hh, mirror) {
+  if (!v || !v.videoWidth || v.readyState < 2) return false;
+  const s = Math.max(w / v.videoWidth, hh / v.videoHeight);
+  const sw = w / s, sh = hh / s;
+  g.save();
+  g.beginPath(); g.rect(x, y, w, hh); g.clip();
+  if (mirror) { g.translate(x * 2 + w, 0); g.scale(-1, 1); }
+  g.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, x, y, w, hh);
+  g.restore();
+  return true;
+}
+function crecFrame() {
+  if (!crec?.canvas) return;
+  const { canvas } = crec, g = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  g.fillStyle = '#0b141a';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff';
+  g.font = `600 ${Math.round(H / 30)}px sans-serif`;
+  if (crec.kind === 'call') {
+    if (!crecDrawVideo(g, $('#remoteVideo'), 0, 0, W, H)) {
+      g.textAlign = 'center';
+      g.fillText(friend(call.peerId)?.username || '', W / 2, H / 2);
+    }
+    const lw = Math.round(W * 0.28), lh = Math.round(lw * 4 / 3);
+    if (call.stream?.getVideoTracks().some((t) => t.enabled)) crecDrawVideo(g, $('#localVideo'), W - lw - 16, 16, lw, lh, !camRear);
+  } else {
+    const tiles = [...$('#gcallGrid').querySelectorAll('.tile')];
+    const cols = Math.ceil(Math.sqrt(tiles.length || 1)), rows = Math.ceil((tiles.length || 1) / cols);
+    const cw = W / cols, ch = H / rows;
+    tiles.forEach((t, i) => {
+      const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
+      const mine = t.classList.contains('mine');
+      if (gc.audio || !crecDrawVideo(g, t.querySelector('video'), x + 2, y + 2, cw - 4, ch - 4, mine && !camRear)) {
+        g.fillStyle = '#1f2c34'; g.fillRect(x + 2, y + 2, cw - 4, ch - 4); g.fillStyle = '#fff';
+      }
+      g.textAlign = 'left';
+      g.fillText(t.querySelector('.tile-name')?.textContent || '', x + 14, y + ch - 16);
+    });
+  }
+}
+
+function renderRecBadges() {
+  const tick = (el, lines) => { el.replaceChildren(...lines.map((l) => h('span', {}, l))); el.classList.toggle('hidden', !lines.length); };
+  const mine = crec ? `🔴 Enregistrement ${fmtCallDur(Math.floor((Date.now() - crec.t0) / 1000))}` : null;
+  // À deux : l'autre enregistre-t-il ?
+  tick($('#recBadge'), [crec?.kind === 'call' ? mine : null,
+    call.peerRec ? `🔴 ${friend(call.peerId)?.username || 'Ton ami'} enregistre l'appel` : null].filter(Boolean));
+  // En groupe : la liste vient du serveur (gcall:state)
+  const g = group(gc.groupId);
+  const others = (gc.recording || []).filter((id) => id !== state.me?.id).map((id) => memberName(g || {}, id));
+  tick($('#gcRecBadge'), [crec?.kind === 'gc' ? mine : null,
+    others.length ? `🔴 ${others.join(', ')} ${others.length > 1 ? 'enregistrent' : 'enregistre'} l'appel` : null].filter(Boolean));
+  for (const k of ['call', 'gc']) {
+    const on = crec?.kind === k;
+    crecBtn(k).classList.toggle('rec-on', on);
+    crecBtn(k).textContent = on ? '⏹️' : '⏺️';
+    crecBtn(k).title = on ? "Arrêter l'enregistrement" : "Enregistrer l'appel";
+  }
+}
+
+function startCallRec(kind) {
+  if (crec) return;
+  if (!canRecordCall()) return toast('Ce navigateur ne sait pas enregistrer les appels');
+  if (kind === 'call' && !call.ready) return toast("Attends que l'appel soit connecté pour l'enregistrer");
+  if (kind === 'gc' && !gc.groupId) return;
+  const streams = crecStreams(kind);
+  const video = kind === 'gc' ? !gc.audio : streams.some((s) => s.getVideoTracks().length);
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume?.().catch(() => {});
+    const dest = ctx.createMediaStreamDestination();
+    crec = { kind, ctx, dest, linked: new Set(), chunks: [], t0: Date.now(), video };
+    crecLinkAudio();
+    const tracks = [...dest.stream.getAudioTracks()];
+    if (video) {
+      const v = kind === 'call' ? $('#remoteVideo') : null;
+      const portrait = v?.videoWidth ? v.videoHeight > v.videoWidth : kind === 'call' && matchMedia('(orientation: portrait)').matches;
+      crec.canvas = h('canvas', { width: portrait ? 540 : 960, height: portrait ? 960 : 540 });
+      crecFrame();
+      tracks.push(...crec.canvas.captureStream(15).getVideoTracks());
+      crec.draw = setInterval(crecFrame, 1000 / 15);
+    }
+    const mime = recMime(video);
+    crec.mr = new MediaRecorder(new MediaStream(tracks), mime ? { mimeType: mime } : undefined);
+    const mine = crec; // (le dernier morceau arrive après stop(), quand crec est déjà vidé)
+    crec.mr.ondataavailable = (e) => e.data.size && mine.chunks.push(e.data);
+    crec.mr.onstop = () => saveCallRecording(mine);
+    crec.mr.start(1000);
+  } catch (e) {
+    console.warn('Enregistrement :', e);
+    cleanupCallRec();
+    return toast("Impossible d'enregistrer cet appel sur cet appareil");
+  }
+  crec.timer = setInterval(() => { crecLinkAudio(); renderRecBadges(); }, 1000);
+  // Les autres sont toujours prévenus
+  if (kind === 'call') signal('rec', { on: true });
+  else emit('gcall:rec', { groupId: gc.groupId, on: true }).catch(() => {});
+  renderRecBadges();
+  toast("⏺️ Enregistrement lancé : les autres sont prévenus");
+}
+
+// notify : prévenir les autres (inutile quand l'appel se termine)
+function stopCallRec(notify = true) {
+  if (!crec) return;
+  const { kind, mr } = crec;
+  if (notify) {
+    if (kind === 'call' && call.peerId) signal('rec', { on: false });
+    if (kind === 'gc' && gc.groupId) emit('gcall:rec', { groupId: gc.groupId, on: false }).catch(() => {});
+  }
+  crec.dur = Math.floor((Date.now() - crec.t0) / 1000);
+  clearInterval(crec.timer);
+  clearInterval(crec.draw);
+  try { mr.state !== 'inactive' ? mr.stop() : saveCallRecording(crec); } catch { saveCallRecording(crec); }
+  crec = null;
+  renderRecBadges();
+}
+function cleanupCallRec() {
+  if (!crec) return;
+  clearInterval(crec.timer);
+  clearInterval(crec.draw);
+  crec.ctx?.close().catch(() => {});
+  crec = null;
+  renderRecBadges();
+}
+
+// Fichier prêt : on propose de le garder sur le téléphone ou de le partager
+function saveCallRecording(r) {
+  r.ctx?.close().catch(() => {});
+  if (!r.chunks.length) return toast("L'enregistrement est vide");
+  const type = r.mr?.mimeType || (r.video ? 'video/webm' : 'audio/webm');
+  const blob = new Blob(r.chunks, { type });
+  const d = new Date(r.t0);
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `Baro-appel-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}h${pad(d.getMinutes())}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+  const url = URL.createObjectURL(blob);
+  const file = typeof File !== 'undefined' ? new File([blob], name, { type }) : null;
+  const canShare = !!(file && navigator.canShare?.({ files: [file] }));
+  modalRender = null;
+  showModal('⏺️ Appel enregistré', [
+    r.video ? h('video', { src: url, controls: true, playsinline: true, style: 'width:100%;max-height:50vh;border-radius:10px;background:#000' })
+      : h('audio', { src: url, controls: true, style: 'width:100%' }),
+    h('p', { class: 'muted', style: 'font-size:13px' }, `${r.video ? '📹 Vidéo' : '📞 Audio'} · ${fmtCallDur(r.dur || 0)} · ${(blob.size / 1048576).toFixed(1)} Mo`),
+    h('p', { class: 'muted', style: 'font-size:13px' }, "⚠️ Il n'est gardé nulle part ailleurs : enregistre-le avant de fermer.")],
+  [h('a', { id: 'recSave', class: 'primary', href: url, download: name, style: 'text-decoration:none;text-align:center' }, '💾 Enregistrer'),
+    canShare ? h('button', { type: 'button', id: 'recShare', class: 'small-btn', onclick: () => navigator.share({ files: [file], title: name }).catch(() => {}) }, '📤 Partager') : null]);
+}
+
+$('#recBtn').onclick = () => (crec ? stopCallRec() : startCallRec('call'));
+$('#gcRec').onclick = () => (crec ? stopCallRec() : startCallRec('gc'));
 
 // ---------- 📋 Historique des appels (onglet « Appels ») ----------
 // Tenu par le serveur (il relaie déjà les appels) : reçus, manqués, passés, avec la durée.
@@ -6589,6 +6827,9 @@ async function joinGroupCall(groupId, audio = false) {
   if (gc.audio) $('#gcFlip').classList.add('hidden');
   else showFlipIfTwoCams($('#gcFlip'));
   showSpeakerBtn($('#gcSpeaker'));
+  $('#gcRec').classList.toggle('hidden', !canRecordCall()); // ⏺️
+  gc.recording = group(groupId)?.callRecording || [];
+  renderRecBadges();
   $('#groupCall').classList.remove('hidden');
   addTile(state.me.id, gc.stream, true);
   renderCallTitle();
@@ -6607,6 +6848,7 @@ async function joinGroupCall(groupId, audio = false) {
 
 function leaveGroupCall(notifyServer = true, message) {
   if (!gc.groupId) return;
+  if (crec?.kind === 'gc') stopCallRec(false); // (le serveur retire ma pastille 🔴 en même temps que moi)
   if (notifyServer && socket?.connected) socket.emit('gcall:leave', { groupId: gc.groupId }, () => {});
   for (const id of [...gc.peers.keys()]) closePeer(id);
   gc.stream?.getTracks().forEach((t) => t.stop());
@@ -6614,6 +6856,9 @@ function leaveGroupCall(notifyServer = true, message) {
   gc.stream = null;
   gc.ice = null;
   gc.audio = false;
+  gc.recording = [];
+  $('#gcRec').classList.add('hidden');
+  renderRecBadges();
   $('#gcallGrid').replaceChildren();
   $('#groupCall').classList.add('hidden');
   $('#groupCall').classList.remove('audio');
