@@ -845,7 +845,9 @@ function connect() {
       await refresh();
       showApp();
       renderNetBanner(); // ✅ Connexion rétablie
+      saveNotifPrefs(); // (réglages des notifications lisibles par le service worker)
       syncPush();
+      checkPendingCall(); // 📲 un appel m'attend (Baro était fermé quand il a sonné)
       resumeLiveShares();
       if (pendingUrl) {
         openFromUrl(pendingUrl); // arrivée depuis le clic sur une notification
@@ -1027,6 +1029,7 @@ function lockCfg() {
 }
 function lockSave(cfg) {
   try { cfg ? localStorage.setItem(LOCK_KEY, JSON.stringify(cfg)) : localStorage.removeItem(LOCK_KEY); } catch { /* stockage indisponible */ }
+  if (typeof saveNotifPrefs === 'function') saveNotifPrefs(); // 🔐 verrouillé : le texte des notifications est caché
 }
 const lockB64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const lockBytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -1330,6 +1333,7 @@ function openSettings() {
   showModal('⚙️ Paramètres', [h('div', { class: 'settings-list' },
     item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
+    item('notifBtn', '🔔 Notifications', openNotifSettings),
     item('changeAvatar', '📷 Changer la photo de profil', changeMyAvatar),
     item('logoutBtn', '🚪 Se déconnecter', logout),
     item('deleteAccount', '🗑️ Supprimer mon compte', deleteMyAccount, 'danger'))]);
@@ -2309,7 +2313,7 @@ function onMessage(m) {
   if (fromOther && isNew && document.hidden && (!isMutedConv(c) || mentionsMe)) {
     // Le déchiffrement se fait ici, sur l'appareil : la notification locale peut montrer le texte
     ensurePlain(m).then((p) => notify(isGroup(c) ? `${c.name} · ${memberName(c, m.from)}` : c.username,
-      (mentionsMe ? '📣 T\'a mentionné : ' : '') + (p.error ? '🔒 Nouveau message' : plainLabel(p)), key));
+      (mentionsMe ? '📣 T\'a mentionné : ' : '') + (p.error || !showPreview() ? '🔒 Nouveau message' : plainLabel(p)), key));
   }
   renderChats();
 }
@@ -3681,6 +3685,59 @@ function onRead({ by, peer, group: gid, at }) {
   if (infoFor) modalRender?.(); // « Infos du message » ouvert : mise à jour en direct
 }
 
+// ---- 🔔 Réglages des notifications (propres à ce téléphone) ----
+// 👀 preview : vrai texte du message (déchiffré sur le téléphone) ; caché si Baro est verrouillé par un code.
+// 🔕 dnd : de « from » à « to », les notifications arrivent sans son ni vibration.
+// Rangés aussi dans IndexedDB : le service worker les lit quand Baro est fermé.
+const NOTIF_DEFAULTS = { preview: true, dnd: false, from: '22:00', to: '07:00' };
+function notifPrefs() {
+  try { return { ...NOTIF_DEFAULTS, ...JSON.parse(localStorage.getItem('baroNotif:' + state.me?.id) || '{}') }; } catch { return { ...NOTIF_DEFAULTS }; }
+}
+const showPreview = () => notifPrefs().preview && !lockCfg();
+function quietHours(now = new Date()) {
+  const p = notifPrefs();
+  if (!p.dnd) return false;
+  const min = (t) => { const [h, m] = String(t).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  const a = min(p.from), b = min(p.to), n = now.getHours() * 60 + now.getMinutes();
+  if (a === b) return false;
+  return a < b ? n >= a && n < b : n >= a || n < b;
+}
+function saveNotifPrefs(prefs) {
+  if (!state.me) return;
+  if (prefs) try { localStorage.setItem('baroNotif:' + state.me.id, JSON.stringify(prefs)); } catch {}
+  const p = notifPrefs();
+  idbSet('notif:' + state.me.id, { preview: showPreview(), dnd: p.dnd, from: p.from, to: p.to }).catch(() => {});
+}
+function openNotifSettings() {
+  modalRender = null;
+  const p = notifPrefs();
+  const locked = !!lockCfg();
+  const preview = h('input', { type: 'checkbox', id: 'notifPreview', checked: p.preview && !locked, disabled: locked });
+  const dnd = h('input', { type: 'checkbox', id: 'notifDnd', checked: p.dnd });
+  const from = h('input', { type: 'time', id: 'notifFrom', value: p.from, required: true });
+  const to = h('input', { type: 'time', id: 'notifTo', value: p.to, required: true });
+  const hours = h('div', { class: 'dnd-hours' + (p.dnd ? '' : ' off') }, 'De ', from, ' à ', to);
+  dnd.addEventListener('change', () => hours.classList.toggle('off', !dnd.checked));
+  const save = h('button', { type: 'button', class: 'primary', id: 'notifSave', onclick: () => {
+    if (dnd.checked && (!from.value || !to.value || from.value === to.value)) return toast('Choisis une heure de début et une heure de fin différentes');
+    saveNotifPrefs({ preview: locked ? p.preview : preview.checked, dnd: dnd.checked, from: from.value || p.from, to: to.value || p.to });
+    closeModal();
+    toast(dnd.checked ? `🔕 Ne pas déranger de ${from.value} à ${to.value}` : 'Réglages des notifications enregistrés');
+  } }, 'Enregistrer');
+  showModal('🔔 Notifications', [
+    h('label', { class: 'notif-opt' }, preview, h('div', {},
+      h('div', { class: 'name' }, '👀 Montrer le texte des messages'),
+      h('div', { class: 'muted' }, locked
+        ? 'Baro est verrouillé par un code (🔐) : le texte reste caché (« 🔒 Nouveau message ») pour que personne ne le lise sur ton écran.'
+        : 'Le message est déchiffré sur ton téléphone : le serveur, lui, ne peut toujours pas le lire.'))),
+    h('label', { class: 'notif-opt' }, dnd, h('div', {},
+      h('div', { class: 'name' }, '🔕 Ne pas déranger'),
+      h('div', { class: 'muted' }, 'Pendant ces heures, les notifications arrivent sans son ni vibration : tu les vois en prenant ton téléphone.'))),
+    hours,
+    pushOn || !pushSupported ? null : h('p', { class: 'muted note' }, '⚠️ Les notifications ne sont pas activées sur ce téléphone : touche « 🔔 Activer » en haut de Baro.'),
+  ], [h('button', { type: 'button', class: 'small-btn ghost', onclick: closeModal }, 'Annuler'), save]);
+}
+
 // Notification quand Baro est ouvert mais en arrière-plan.
 // (Quand Baro est fermé, c'est le serveur qui envoie une notification push.)
 async function notify(title, body, key) {
@@ -3688,7 +3745,7 @@ async function notify(title, body, key) {
   // Notifications activées et serveur joignable : il sait que Baro est en arrière-plan et envoie
   // lui-même la notification (même si le téléphone endort Baro) → pas de doublon
   if (pushOn && socket?.connected) return;
-  const options = { body, tag: key, data: { url: '/?c=' + key } };
+  const options = { body, tag: key, data: { url: '/?c=' + key }, silent: quietHours() };
   const reg = await swReady;
   if (reg) reg.showNotification(title, options); // le clic est géré par le service worker
   else new Notification(title, options);
@@ -5853,10 +5910,72 @@ function showCall(text, incoming = false) {
 
 async function getMedia() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("La caméra n'est accessible qu'en https ou sur localhost");
-  call.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  call.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true }); // caméra avant au départ
   $('#localVideo').srcObject = call.stream;
+  $('#localVideo').classList.remove('rear');
   $('#toggleMic').classList.remove('off');
   $('#toggleCam').classList.remove('off');
+  showFlipIfTwoCams($('#flipCam'));
+}
+
+// ---------- 🔄 Caméra avant / arrière pendant un appel ----------
+// La nouvelle caméra remplace l'ancienne dans la connexion (replaceTrack) : l'appel n'est pas coupé.
+let camRear = false; // caméra arrière en cours (pour ne pas mettre l'image en miroir)
+let camSwitching = false;
+async function showFlipIfTwoCams(btn) {
+  btn.classList.add('hidden');
+  camRear = false;
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    btn.classList.toggle('hidden', cams.length < 2);
+  } catch { /* liste indisponible : pas de bouton */ }
+}
+// stream : flux envoyé ; pcs : connexions à mettre à jour ; videos : mes aperçus (miroir seulement pour la caméra avant)
+async function switchCamera(stream, pcs, videos) {
+  const old = stream?.getVideoTracks()[0];
+  if (!old || camSwitching) return;
+  camSwitching = true;
+  const wasOn = old.enabled;
+  const want = camRear ? 'user' : 'environment';
+  const oldId = old.getSettings().deviceId;
+  const open = (video) => navigator.mediaDevices.getUserMedia({ video, audio: false }).then((s) => s.getVideoTracks()[0]);
+  // L'autre caméra : d'abord « arrière / avant » ; sinon (ordinateur, webcams…) la suivante de la liste
+  const other = async () => {
+    try { return await open({ facingMode: { exact: want } }); } catch (e) { if (e.name === 'NotReadableError') throw e; }
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const next = cams[(cams.findIndex((c) => c.deviceId === oldId) + 1) % cams.length];
+    return next && next.deviceId !== oldId ? open({ deviceId: { exact: next.deviceId } }) : null;
+  };
+  let track = null;
+  try {
+    track = await other(); // l'ancienne caméra continue tant que la nouvelle n'est pas prête : pas d'image noire
+  } catch {
+    // Beaucoup de téléphones ne peuvent pas ouvrir deux caméras en même temps : on libère l'ancienne, et on réessaie
+    old.stop();
+    track = await other().catch(() => null);
+  }
+  const switched = !!track;
+  if (!track && old.readyState === 'ended') { // échec : on remet la caméra d'avant
+    track = await open(oldId ? { deviceId: { exact: oldId } } : { facingMode: camRear ? 'environment' : 'user' }).catch(() => null);
+  }
+  camSwitching = false;
+  if (!track) return toast(old.readyState === 'live' ? "Pas d'autre caméra disponible" : 'Caméra indisponible');
+  track.enabled = wasOn;
+  // La nouvelle caméra est branchée sur l'appel AVANT d'arrêter l'ancienne
+  for (const pc of pcs) {
+    const sender = pc.getSenders().find((s) => s.track === old) || pc.getSenders().find((s) => s.track?.kind === 'video');
+    await sender?.replaceTrack(track).catch(() => {});
+  }
+  stream.removeTrack(old);
+  stream.addTrack(track);
+  old.stop();
+  if (switched) {
+    const facing = track.getSettings().facingMode;
+    camRear = facing ? facing === 'environment' : !camRear;
+  }
+  for (const v of videos) { if (!v) continue; v.srcObject = stream; v.classList.toggle('rear', camRear); }
+  if (!switched) toast("Pas d'autre caméra disponible");
+  else toast(camRear ? '📷 Caméra arrière' : '🤳 Caméra avant');
 }
 
 function createPeer(cfg) {
@@ -5892,7 +6011,7 @@ $('#callBtn').onclick = async () => {
   if (!c) return;
   if (isGroup(c)) return joinGroupCall(c.id); // lance l'appel, ou rejoint celui en cours
   if (inAnyCall()) return toast("Termine d'abord ton appel en cours");
-  if (!c.online) return toast(`${c.username} n'est pas en ligne`);
+  // (même hors ligne : si Baro est fermé chez lui, une notification fait sonner son téléphone)
   call.peerId = c.id;
   showCall('Appel en cours…');
   try {
@@ -5927,8 +6046,25 @@ async function onSignal({ from, type, payload }) {
   } else if (type === 'end') endCall(false, 'Appel terminé');
   else if (type === 'reject') endCall(false, 'Appel refusé');
   else if (type === 'busy') endCall(false, 'Ton ami est déjà en appel');
-  else if (type === 'unavailable') endCall(false, "Ton ami n'est pas en ligne");
+  else if (type === 'unavailable') endCall(false, `${friend(from)?.username || 'Ton ami'} n'est pas joignable pour le moment`);
+  else if (type === 'ringing') { // 📲 Baro fermé chez lui : une notification fait sonner son téléphone
+    if (call.pc && !call.pc.remoteDescription) {
+      showCall('📲 Ça sonne sur son téléphone…');
+      clearTimeout(call.ringTimer);
+      call.ringTimer = setTimeout(() => endCall(true, 'Pas de réponse'), 60000); // (le temps qu'il ouvre Baro)
+    }
+  }
   else if (type === 'limited') endCall(false, `Doucement ! Tu lances trop d'appels. Réessaie dans ${payload?.wait || 'un moment'}.`);
+}
+
+// 📲 Baro vient de s'ouvrir (souvent en touchant la notification d'appel) : un appel attend-il au serveur ?
+async function checkPendingCall() {
+  if (inAnyCall()) return;
+  const r = await emit('call:pending').catch(() => null);
+  const p = r?.call;
+  if (!p || inAnyCall()) return;
+  await onSignal({ from: p.from, type: 'offer', payload: p.payload });
+  for (const ice of p.ice || []) await onSignal({ from: p.from, type: 'ice', payload: ice });
 }
 
 $('#acceptCall').onclick = async () => {
@@ -5974,6 +6110,7 @@ $('#toggleCam').onclick = () => {
   t.enabled = !t.enabled;
   $('#toggleCam').classList.toggle('off', !t.enabled);
 };
+$('#flipCam').onclick = () => switchCamera(call.stream, call.pc ? [call.pc] : [], [$('#localVideo')]);
 
 // ---------- Appels vidéo de groupe (WebRTC « mesh ») ----------
 // Chaque participant a une connexion directe avec chacun des autres.
@@ -5988,13 +6125,14 @@ async function joinGroupCall(groupId) {
   gc.groupId = groupId;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("La caméra n'est accessible qu'en https ou sur localhost");
-    [gc.ice, gc.stream] = await Promise.all([iceConfig(), navigator.mediaDevices.getUserMedia({ video: true, audio: true })]);
+    [gc.ice, gc.stream] = await Promise.all([iceConfig(), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true })]);
   } catch (e) {
     gc.groupId = null;
     return toast(e.name === 'NotAllowedError' ? 'Accès à la caméra refusé' : e.message);
   }
   $('#gcMic').classList.remove('off');
   $('#gcCam').classList.remove('off');
+  showFlipIfTwoCams($('#gcFlip'));
   $('#groupCall').classList.remove('hidden');
   addTile(state.me.id, gc.stream, true);
   renderCallTitle();
@@ -6140,6 +6278,8 @@ $('#gcCam').onclick = () => {
   t.enabled = !t.enabled;
   $('#gcCam').classList.toggle('off', !t.enabled);
 };
+$('#gcFlip').onclick = () => switchCamera(gc.stream, [...gc.peers.values()].map((p) => p.pc),
+  [$('#gcallGrid').querySelector(`[data-id="${state.me.id}"] video`)]);
 
 // Sonnerie quand un membre lance un appel de groupe
 function showRing(groupId, from) {
@@ -6188,8 +6328,10 @@ async function subscribePush() {
     sub = null;
   }
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
-  await emit('push:subscribe', { subscription: sub.toJSON() });
+  await E2E.ready; // 👀 la clé de cet appareil : le serveur y joint SA part du message chiffré
+  await emit('push:subscribe', { subscription: sub.toJSON(), deviceId: E2E.device?.id });
   pushOn = true;
+  saveNotifPrefs();
   renderPushUI();
 }
 

@@ -54,6 +54,57 @@ self.addEventListener('fetch', (event) => {
   })());
 });
 
+// ---- Réglages et clé de l'appareil, rangés par Baro dans IndexedDB (même base que l'appli) ----
+function idbGet(key) {
+  return new Promise((resolve) => {
+    const open = indexedDB.open('papote', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('keys');
+    open.onerror = () => resolve(null);
+    open.onsuccess = () => {
+      try {
+        const req = open.result.transaction('keys', 'readonly').objectStore('keys').get(key);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    };
+  });
+}
+// 🔕 Ne pas déranger : de « from » à « to » (heure du téléphone), la notification arrive sans son ni vibration
+function quietNow(p, now = new Date()) {
+  if (!p?.dnd) return false;
+  const min = (t) => { const [h, m] = String(t || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  const a = min(p.from), b = min(p.to), n = now.getHours() * 60 + now.getMinutes();
+  if (a === b) return false;
+  return a < b ? n >= a && n < b : n >= a || n < b; // (22:00 → 07:00 passe minuit)
+}
+
+// 👀 Vrai texte du message, déchiffré ici avec la clé privée de ce téléphone (le serveur ne peut pas le lire)
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const enc8 = new TextEncoder();
+async function decryptPush(data) {
+  const e = data.e;
+  if (!e || !data.to) return null;
+  const rec = await idbGet('device:' + data.to);
+  if (!rec?.priv) return null;
+  const pub = await crypto.subtle.importKey('raw', b64(e.spk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, rec.priv, 256);
+  const hkdf = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const shared = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: enc8.encode('papote-e2e-v1') },
+    hkdf, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(e.k.iv), additionalData: enc8.encode(e.sd + '>' + e.d) }, shared, b64(e.k.wk));
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const body = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(e.iv), additionalData: enc8.encode(e.sd) }, key, b64(e.ct))));
+  if (body.rx || body.ex) return null; // (réaction, modification : on garde le texte neutre)
+  let t = typeof body.t === 'string' ? body.t.replace(/\s+/g, ' ').trim() : '';
+  const name = typeof body.a?.n === 'string' ? body.a.n.replace(/[\u0000-\u001f]/g, '').slice(0, 80) : '';
+  if (body.a?.k === 'file') t = `📄 ${name || 'Document'}${t ? ' — ' + t : ''}`;
+  else if (body.a?.k === 'video') t = t ? '🎬 ' + t : '';
+  else if (data.ph) t = '📷 ' + (t || 'Photo');
+  if (!t) return null; // vocal, position, sondage… : l'aperçu du serveur suffit (🎤, 📍, 📊)
+  t = t.slice(0, 300);
+  return data.who ? `${data.mention ? '📣 ' : ''}${data.who} : ${t}` : t;
+}
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -61,17 +112,26 @@ self.addEventListener('push', (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : '' };
   }
-  event.waitUntil(
-    self.registration.showNotification(data.title || 'Baro', {
-      body: data.body || '',
+  event.waitUntil((async () => {
+    const prefs = data.to ? await idbGet('notif:' + data.to) : null;
+    let body = data.body || '';
+    if (data.e && prefs?.preview !== false) {
+      try { body = (await decryptPush(data)) || body; } catch { /* pas pu déchiffrer : texte neutre */ }
+    }
+    const quiet = quietNow(prefs);
+    return self.registration.showNotification(data.title || 'Baro', {
+      body,
       tag: data.tag, // une seule notification par conversation, remplacée à chaque nouveau message
-      renotify: !!data.tag,
+      renotify: !!data.tag && !quiet,
+      silent: quiet, // 🔕 Ne pas déranger : visible, mais sans son ni vibration
+      // 📲 Appel entrant : la notification reste affichée et vibre longtemps, comme une sonnerie
+      ...(data.call && !quiet ? { requireInteraction: true, vibrate: [800, 400, 800, 400, 800, 400, 800] } : {}),
       icon: data.icon || undefined,
       data: { url: data.url || '/', read: data.read },
       // Message : deux boutons sous la notification
       actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])] : [],
-    }),
-  );
+    });
+  })());
 });
 
 // Clic sur une notification : ouvre Baro (ou le remet au premier plan) sur la bonne conversation.

@@ -497,11 +497,11 @@ function deliverMessage(from, { g, to, text = '', image = null, kind, envelope, 
       // Une mention passe outre la sourdine
       .filter((i) => i !== from && !hasBlocked(i, from) && (!isMuted(i, 'g:' + g.id) || mentioned.includes(i)))
       .forEach((i) => pushTo(i, {
-        title: g.name, tag: 'g:' + g.id, url: '/?c=g:' + g.id, icon: g.photo, msg: true,
+        title: g.name, tag: 'g:' + g.id, url: '/?c=g:' + g.id, icon: g.photo, msg: true, m: message, who: me.username, mention: mentioned.includes(i),
         body: mentioned.includes(i) ? `📣 ${me.username} t'a mentionné` : `${me.username} : ${preview(message)}`,
       }));
   } else if (!isMuted(to, 'u:' + from)) {
-    pushTo(to, { title: me.username, body: preview(message), tag: 'u:' + from, url: '/?c=u:' + from, icon: me.avatar, msg: true });
+    pushTo(to, { title: me.username, body: preview(message), tag: 'u:' + from, url: '/?c=u:' + from, icon: me.avatar, msg: true, m: message });
   }
   return message;
 }
@@ -943,15 +943,48 @@ app.post('/api/notif-read', (req, res) => {
   res.json({ ok: true });
 });
 
-// msg : notification de message → boutons « ↩️ Répondre » et « ✅ Marquer comme lu »
-function pushTo(userId, { title, body, tag, url, icon, msg }) {
+// 👀 Partie du message chiffré que CET appareil sait ouvrir (sa clé seulement, pas celles des autres),
+// avec la clé publique de l'appareil émetteur tirée de l'annuaire (comme dans l'appli).
+// Le serveur ne peut toujours pas lire le message ; trop gros pour une notification : rien (« 🔒 Nouveau message »).
+const PUSH_MAX = 3600; // octets (une notification push en accepte un peu plus de 4000)
+function envelopeFor(m, deviceId) {
+  const e = m?.enc;
+  if (!e || !deviceId || !e.keys?.[deviceId]) return null;
+  const sender = db.devices.find((d) => d.id === e.sd && d.userId === m.from);
+  if (!sender) return null;
+  return { sd: e.sd, spk: sender.pub, iv: e.iv, ct: e.ct, k: e.keys[deviceId], d: deviceId };
+}
+
+// 📲 Appels en attente pour quelqu'un dont Baro est fermé : appelé → { from, payload, ice, at, timer }
+const CALL_WAIT = 60000; // (le temps de déverrouiller le téléphone et d'ouvrir Baro)
+const pendingCalls = new Map();
+function dropPendingCall(to, missed) {
+  const p = pendingCalls.get(to);
+  if (!p) return;
+  clearTimeout(p.timer);
+  pendingCalls.delete(to);
+  if (missed) {
+    toUsers(p.from).emit('call:signal', { from: to, type: 'unavailable' });
+    pushTo(to, { title: '📹 Appel manqué', body: `${uname(p.from)} a essayé de t'appeler`, tag: 'call:' + p.from, url: '/?c=u:' + p.from });
+  }
+}
+
+// msg : message (m) → boutons « ↩️ Répondre » et « ✅ Marquer comme lu », et vrai texte déchiffré par le téléphone
+function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call }) {
   const user = userById(userId);
   if (!user || user.banned || isWatching(userId)) return;
-  const payload = JSON.stringify({ title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon,
-    ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}) });
+  const base = { title, body: String(body || '').slice(0, 140), tag, url: url || '/', icon, to: userId, ...(call ? { call: true } : {}),
+    ...(msg ? { msg: true, read: makeReadToken(userId, tag) } : {}),
+    ...(m ? { who, mention: !!mention, ph: !!m.image && !m.kind } : {}) };
   db.pushSubs
     .filter((s) => s.userId === userId)
     .forEach((s) => {
+      let payload = JSON.stringify(base);
+      const e = m ? envelopeFor(m, s.deviceId) : null;
+      if (e) {
+        const withText = JSON.stringify({ ...base, e });
+        if (Buffer.byteLength(withText) <= PUSH_MAX) payload = withText;
+      }
       webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, payload, { TTL: 24 * 3600, urgency: 'high' }).catch((err) => {
         if (err.statusCode === 404 || err.statusCode === 410) {
           // Abonnement expiré ou révoqué par le navigateur : on l'oublie
@@ -2024,14 +2057,17 @@ io.on('connection', (socket) => {
   // --- Notifications push ---
   on('push:key', () => ({ key: vapid.publicKey }));
 
-  on('push:subscribe', ({ subscription }) => {
+  on('push:subscribe', ({ subscription, deviceId }) => {
     const endpoint = String(subscription?.endpoint || '');
     const keys = subscription?.keys;
     if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || typeof keys?.p256dh !== 'string' || typeof keys?.auth !== 'string')
       throw new Error('Abonnement invalide');
+    // 👀 Appareil de chiffrement de ce navigateur : la notification lui apporte SA clé du message,
+    // pour qu'il affiche le vrai texte (déchiffré sur le téléphone, jamais par le serveur)
+    const dev = db.devices.find((d) => d.id === deviceId && d.userId === uid && !d.revoked);
     // Un navigateur = un abonnement, rattaché au dernier compte connecté dessus
     db.pushSubs = db.pushSubs.filter((s) => s.endpoint !== endpoint);
-    db.pushSubs.push({ userId: uid, endpoint, keys: { p256dh: keys.p256dh.slice(0, 200), auth: keys.auth.slice(0, 100) }, at: Date.now() });
+    db.pushSubs.push({ userId: uid, endpoint, keys: { p256dh: keys.p256dh.slice(0, 200), auth: keys.auth.slice(0, 100) }, at: Date.now(), ...(dev ? { deviceId: dev.id } : {}) });
     // Au plus 10 appareils par compte
     const mine = db.pushSubs.filter((s) => s.userId === uid);
     if (mine.length > 10) db.pushSubs = db.pushSubs.filter((s) => s !== mine[0]);
@@ -2145,16 +2181,39 @@ io.on('connection', (socket) => {
         return;
       }
     } else if (!allowed('signal')) return;
+    // 📲 Appel vers quelqu'un dont Baro est fermé : la notification fait sonner son téléphone, et l'appel
+    // l'attend ici (1 min) ; s'il ouvre Baro à temps, il le reçoit et peut décrocher
+    const waiting = pendingCalls.get(to);
+    if (waiting?.from === uid) { // (tant qu'il n'a pas récupéré l'appel, tout ce qui le concerne attend avec lui)
+      if (type === 'ice') { if (waiting.ice.length < 100) waiting.ice.push(payload); return; }
+      if (type === 'end') { dropPendingCall(to, !online.has(to)); if (!online.has(to)) return; }
+    }
     if (type === 'offer' && !online.has(to)) {
-      socket.emit('call:signal', { from: to, type: 'unavailable' });
-      pushTo(to, { title: '📹 Appel manqué', body: `${uname(uid)} a essayé de t'appeler`, tag: 'call:' + uid, url: '/?c=u:' + uid });
+      if (!db.pushSubs.some((s) => s.userId === to)) { // pas de notifications : impossible de le prévenir
+        socket.emit('call:signal', { from: to, type: 'unavailable' });
+        return;
+      }
+      if (waiting && waiting.from !== uid) { socket.emit('call:signal', { from: to, type: 'busy' }); return; }
+      dropPendingCall(to, false);
+      pendingCalls.set(to, { from: uid, payload, ice: [], at: Date.now(), timer: setTimeout(() => dropPendingCall(to, true), CALL_WAIT) });
+      socket.emit('call:signal', { from: to, type: 'ringing' });
+      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
       return;
     }
     // Baro connecté mais en arrière-plan (autre appli, écran éteint) : on fait aussi sonner par une notification
     if (type === 'offer') {
-      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid });
+      pushTo(to, { title: uname(uid), body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:' + uid, url: '/?c=u:' + uid, call: true });
     }
     toUsers(to).emit('call:signal', { from: uid, type, payload });
+  });
+
+  // 📲 Baro vient de s'ouvrir (souvent depuis la notification) : un appel m'attend-il ?
+  on('call:pending', () => {
+    const p = pendingCalls.get(uid);
+    if (!p || Date.now() - p.at > CALL_WAIT || !areFriends(uid, p.from)) return { call: null };
+    clearTimeout(p.timer);
+    pendingCalls.delete(uid);
+    return { call: { from: p.from, payload: p.payload, ice: p.ice } };
   });
 
   socket.on('disconnect', () => {
@@ -2163,6 +2222,8 @@ io.on('connection', (socket) => {
     const n = (online.get(uid) || 1) - 1;
     if (n > 0) return online.set(uid, n);
     online.delete(uid);
+    // L'appelant est parti pendant que ça sonnait chez un ami dont Baro est fermé : appel manqué
+    for (const [to, p] of pendingCalls) if (p.from === uid) dropPendingCall(to, true);
     const me = userById(uid);
     if (me) {
       me.lastSeen = Date.now();

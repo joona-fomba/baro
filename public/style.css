@@ -136,6 +136,13 @@ input, textarea { font: inherit; color: inherit; }
 .settings-list button:hover { background: var(--bg); }
 .settings-list button + button { border-top: 1px solid var(--line, #e5e5e5); }
 .settings-list .danger { color: var(--danger); }
+.notif-opt { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; cursor: pointer; }
+.notif-opt input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--brand); }
+.notif-opt .name { font-weight: 600; }
+.notif-opt .muted { font-size: 13px; margin-top: 2px; }
+.dnd-hours { display: flex; align-items: center; gap: 8px; margin: 0 0 6px 32px; }
+.dnd-hours input { padding: 6px 8px; border: 1px solid var(--line, #ddd); border-radius: 8px; font: inherit; background: var(--panel); color: inherit; }
+.dnd-hours.off { opacity: .45; pointer-events: none; }
 
 .avatar { border-radius: 50%; object-fit: cover; flex: none; display: grid; place-items: center; color: #fff; font-weight: 600; }
 .ring { padding: 2px; border-radius: 50%; border: 2.5px solid var(--accent); flex: none; }
@@ -403,6 +410,10 @@ body.locked .qr-full { display: none; }
 .round.off { background: rgba(255,255,255,.85); filter: grayscale(1); }
 .round.accept { background: var(--accent); }
 .round.hangup { background: var(--danger); }
+@media (max-width: 420px) { /* 5 boutons (avec 🔄) sur un petit téléphone */
+  #callOverlay .call-actions, #groupCall .gcall-actions { gap: 12px; }
+  #callOverlay .call-actions .round, #groupCall .gcall-actions .round { width: 54px; height: 54px; font-size: 22px; }
+}
 
 /* ---------- Groupes ---------- */
 .group-av { background: #8696a0 !important; }
@@ -651,6 +662,7 @@ textarea.details:focus { border-color: var(--brand); }
 .tile { position: relative; background: #1f2c34; border-radius: 12px; overflow: hidden; min-height: 0; }
 .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tile.mine video { transform: scaleX(-1); }
+#localVideo.rear, .tile.mine video.rear { transform: none; } /* caméra arrière : pas de miroir (le texte se lit à l'endroit) */
 .tile-name { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.55); padding: 3px 10px; border-radius: 10px; font-size: 13px; }
 .tile-state { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: rgba(255,255,255,.8); pointer-events: none; }
 .tile-state:empty { display: none; }
