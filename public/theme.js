@@ -16,6 +16,11 @@
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     if (accent === 'violet') delete document.documentElement.dataset.accent;
     else document.documentElement.dataset.accent = accent;
+    // 🔤 Taille du texte : 'small', 'normal' (par défaut) ou 'large'
+    var size = 'normal';
+    try { size = localStorage.getItem('textSize') || 'normal'; } catch (e) { /* stockage indisponible */ }
+    if (size === 'small' || size === 'large') document.documentElement.dataset.textSize = size;
+    else delete document.documentElement.dataset.textSize;
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = dark ? '#161a26' : BARS[accent];
   }

@@ -243,6 +243,28 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await bl.ev(`setAccent('violet'); 0`);
   await assert(await bl.ev(`!document.documentElement.dataset.accent && !localStorage.getItem('accent')`), 'retour au violet par défaut');
 
+  // ---- 🔤 Taille du texte ----
+  const fsz = (sel) => `parseFloat(getComputedStyle(document.querySelector('${sel}')).fontSize)`;
+  await assert(await bl.ev(`${fsz('#tab-chats .row:not(.archive-row) .name')} === 15`), 'au départ : texte normal (15 px)');
+  await bl.ev(`$('#menuBtn').click(); $('#settingsBtn').click(); 0`);
+  await assert(await waitFor(bl, `$('#modal #textSizeBtn')?.textContent === '🔤 Taille du texte : normal'`), '⚙️ Paramètres : « 🔤 Taille du texte : normal »');
+  await bl.ev(`$('#modal #textSizeBtn').click(); 0`);
+  await assert(await waitFor(bl, `document.querySelectorAll('#modal .ts-opt').length === 3 && $('#ts-normal').classList.contains('on') && !!document.querySelector('#modal .ts-preview .bubble')`), '3 tailles (Petit, Normal, Grand) avec un aperçu de messages');
+  await bl.ev(`$('#ts-large').click(); 0`);
+  await assert(await waitFor(bl, `document.documentElement.dataset.textSize === 'large' && ${fsz('#modal .ts-preview .bubble')} === 18 && $('#ts-large').classList.contains('on')`), '« Grand » : l\'aperçu grossit tout de suite (18 px)');
+  await shot(bl, 'home-12-taille.png');
+  await bl.ev(`closeModal(); 0`);
+  await assert(await bl.ev(`${fsz('#tab-chats .row:not(.archive-row) .name')} === 18 && ${fsz('#tab-chats .row:not(.archive-row) .preview')} > 16`), 'la liste des discussions grossit aussi');
+  await bl.send('Page.reload', {});
+  await waitFor(bl, ready, 15000);
+  await bl.ev(`openChat('u:${b.user.id}'); 0`);
+  await assert(await waitFor(bl, `!!document.querySelector('#messages .bubble') && ${fsz('#messages .bubble')} === 18 && ${fsz('#msgInput')} === 18`), 'gardé après avoir rouvert Baro : messages et zone d\'écriture en grand');
+  await shot(bl, 'home-13-grand.png');
+  await bl.ev(`closeChat(); setTextSize('small'); 0`);
+  await assert(await bl.ev(`${fsz('#tab-chats .row:not(.archive-row) .name')} < 14`), '« Petit » : texte plus petit');
+  await bl.ev(`setTextSize('normal'); 0`);
+  await assert(await bl.ev(`!document.documentElement.dataset.textSize && !localStorage.getItem('textSize') && ${fsz('#tab-chats .row:not(.archive-row) .name')} === 15`), 'retour à « Normal »');
+
   // ---- Autres onglets : pas de 🔍 ni de ➕ ----
   await bl.ev(`document.querySelector('.tabs button[data-tab="calls"]').click(); 0`);
   await assert(await bl.ev(`!${shown('#globalSearchBtn')} && !${shown('#newChatFab')}`), 'onglet Appels : la barre de recherche et ➕ disparaissent');

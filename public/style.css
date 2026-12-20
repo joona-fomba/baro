@@ -80,6 +80,21 @@
 .accent-dot { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 18px; border: 3px solid transparent; }
 .accent-opt.on .accent-dot { border-color: var(--panel); box-shadow: 0 0 0 2px var(--text); }
 .accent-opt.on { font-weight: 700; }
+/* 🔤 Taille du texte (⚙️ Paramètres) : messages, liste des discussions, zone d'écriture */
+:root { --ts: 1; }
+:root[data-text-size="small"] { --ts: .88; }
+:root[data-text-size="large"] { --ts: 1.2; }
+.bubble { font-size: calc(15px * var(--ts)); }
+.bubble .meta { font-size: calc(11px * var(--ts)); }
+.row .name { font-size: calc(15px * var(--ts)); }
+.composer input { font-size: calc(15px * var(--ts)); }
+.ts-options { display: grid; gap: 8px; }
+.ts-opt { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--line); text-align: left; }
+.ts-opt.on { border-color: var(--brand); background: var(--soft); }
+.ts-opt .ts-aa { width: 44px; text-align: center; font-weight: 700; color: var(--brand); flex: none; }
+.ts-preview { margin-top: 14px; padding: 14px 12px; border-radius: 12px; background: var(--chat-bg); display: flex; flex-direction: column; gap: 6px; }
+.ts-preview .bubble { align-self: flex-start; }
+.ts-preview .bubble.mine { align-self: flex-end; background: var(--mine); }
 html, body { height: 100%; }
 body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); font-size: 15px; }
 button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
@@ -214,9 +229,9 @@ button.row:hover, .row.clickable:hover { background: var(--bg); }
 .row .body { flex: 1; min-width: 0; }
 .row .top { display: flex; justify-content: space-between; gap: 8px; }
 .row .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .time { font-size: 12px; color: var(--muted); flex: none; }
+.row .time { font-size: calc(12px * var(--ts)); color: var(--muted); flex: none; }
 .row .bottom { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-top: 2px; }
-.row .preview { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .preview { font-size: calc(14px * var(--ts)); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .preview.typing { color: var(--accent); font-weight: 600; }
 .row .preview .draft-label { color: var(--danger); font-weight: 600; } /* ✏️ Brouillon : … */
 .row .actions { display: flex; gap: 6px; flex: none; }

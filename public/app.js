@@ -1025,6 +1025,34 @@ function setTheme(pref) {
   try { pref === 'auto' ? localStorage.removeItem('theme') : localStorage.setItem('theme', pref); } catch { /* stockage indisponible */ }
   window.applyTheme?.();
 }
+// 🔤 Taille du texte des messages, de la liste des discussions et de la zone d'écriture (sur cet appareil)
+const TEXT_SIZES = [['small', 'Petit', 13], ['normal', 'Normal', 15], ['large', 'Grand', 18]];
+function getTextSize() {
+  try { const v = localStorage.getItem('textSize'); return TEXT_SIZES.some(([x]) => x === v) ? v : 'normal'; } catch { return 'normal'; }
+}
+function setTextSize(size) {
+  try { size === 'normal' ? localStorage.removeItem('textSize') : localStorage.setItem('textSize', size); } catch { /* stockage indisponible */ }
+  window.applyTheme?.();
+}
+function openTextSize() {
+  modalRender = () => {
+    const cur = getTextSize();
+    showModal('🔤 Taille du texte', [
+      h('div', { class: 'ts-options', role: 'radiogroup', 'aria-label': 'Taille du texte' },
+        ...TEXT_SIZES.map(([value, label, px]) => h('button', {
+          type: 'button', class: 'ts-opt' + (value === cur ? ' on' : ''), id: 'ts-' + value, role: 'radio', 'aria-checked': String(value === cur),
+          onclick: () => { setTextSize(value); modalRender(); },
+        }, h('span', { class: 'ts-aa', style: `font-size:${px + 4}px` }, 'Aa'), h('span', {}, label), value === cur ? h('span', { style: 'margin-left:auto' }, '✓') : null))),
+      // Aperçu, à la taille choisie
+      h('div', { class: 'ts-preview' },
+        h('div', { class: 'bubble' }, 'Salut ! Tu viens samedi ? 😊', h('div', { class: 'meta' }, '10:42')),
+        h('div', { class: 'bubble mine' }, 'Oui, avec plaisir !', h('div', { class: 'meta' }, '10:43 ✓✓'))),
+      h('p', { class: 'muted', style: 'font-size:13px;margin-top:10px' }, 'Messages, liste des discussions et zone d\'écriture. Réglage de ce téléphone seulement.'),
+    ]);
+  };
+  modalRender();
+}
+
 // 🎨 Couleur de Baro (boutons, onglets, bulles envoyées…), sur cet appareil seulement
 const ACCENTS = [['violet', 'Violet', '#4a5fd8'], ['green', 'Vert', '#1e9e6a'], ['blue', 'Bleu', '#1a73e8'], ['orange', 'Orange', '#d9650a'], ['pink', 'Rose', '#d63384']];
 function getAccent() {
@@ -1387,6 +1415,7 @@ function openSettings() {
     item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
     item('dataSaverBtn', dataSaver() ? '📊 Économie de données : activée' : '📊 Économie de données', openDataSaver),
+    item('textSizeBtn', '🔤 Taille du texte : ' + TEXT_SIZES.find(([v]) => v === getTextSize())[1].toLowerCase(), openTextSize),
     item('notifBtn', '🔔 Notifications', openNotifSettings),
     item('soundBtn', '🎵 Sonneries et sons', openSoundSettings),
     item('busyBtn', activeBusy(state.me) ? '🗓️ Disponibilité : ' + busyLabel(activeBusy(state.me)) : '🗓️ Disponibilité (Occupé, En réunion)', openBusySettings),
