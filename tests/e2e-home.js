@@ -249,7 +249,7 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await bl.ev(`$('#menuBtn').click(); $('#settingsBtn').click(); 0`);
   await assert(await waitFor(bl, `$('#modal #textSizeBtn')?.textContent === '🔤 Taille du texte : normal'`), '⚙️ Paramètres : « 🔤 Taille du texte : normal »');
   await bl.ev(`$('#modal #textSizeBtn').click(); 0`);
-  await assert(await waitFor(bl, `document.querySelectorAll('#modal .ts-opt').length === 3 && $('#ts-normal').classList.contains('on') && !!document.querySelector('#modal .ts-preview .bubble')`), '3 tailles (Petit, Normal, Grand) avec un aperçu de messages');
+  await assert(await waitFor(bl, `document.querySelectorAll('#modal .ts-opt').length === 4 && $('#ts-normal').classList.contains('on') && !!document.querySelector('#modal .ts-preview .bubble')`), '4 tailles (Petit, Normal, Grand, Très grand) avec un aperçu de messages');
   await bl.ev(`$('#ts-large').click(); 0`);
   await assert(await waitFor(bl, `document.documentElement.dataset.textSize === 'large' && ${fsz('#modal .ts-preview .bubble')} === 18 && $('#ts-large').classList.contains('on')`), '« Grand » : l\'aperçu grossit tout de suite (18 px)');
   await shot(bl, 'home-12-taille.png');
@@ -260,6 +260,9 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await bl.ev(`openChat('u:${b.user.id}'); 0`);
   await assert(await waitFor(bl, `!!document.querySelector('#messages .bubble') && ${fsz('#messages .bubble')} === 18 && ${fsz('#msgInput')} === 18`), 'gardé après avoir rouvert Baro : messages et zone d\'écriture en grand');
   await shot(bl, 'home-13-grand.png');
+  await bl.ev(`setTextSize('xlarge'); 0`);
+  await assert(await waitFor(bl, `document.documentElement.dataset.textSize === 'xlarge' && ${fsz('#messages .bubble')} === 21 && ${fsz('#msgInput')} === 21 && localStorage.getItem('textSize') === 'xlarge'`), '« Très grand » : messages et zone d\'écriture à 21 px');
+  await shot(bl, 'home-14-tres-grand.png');
   await bl.ev(`closeChat(); setTextSize('small'); 0`);
   await assert(await bl.ev(`${fsz('#tab-chats .row:not(.archive-row) .name')} < 14`), '« Petit » : texte plus petit');
   await bl.ev(`setTextSize('normal'); 0`);

@@ -84,6 +84,8 @@
 :root { --ts: 1; }
 :root[data-text-size="small"] { --ts: .88; }
 :root[data-text-size="large"] { --ts: 1.2; }
+:root[data-text-size="xlarge"] { --ts: 1.4; } /* très grand : pour qui voit mal */
+:root[data-text-size="xlarge"] .bubble { max-width: min(88%, 560px); } /* (moins de lignes coupées) */
 .bubble { font-size: calc(15px * var(--ts)); }
 .bubble .meta { font-size: calc(11px * var(--ts)); }
 .row .name { font-size: calc(15px * var(--ts)); }

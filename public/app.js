@@ -1026,7 +1026,7 @@ function setTheme(pref) {
   window.applyTheme?.();
 }
 // 🔤 Taille du texte des messages, de la liste des discussions et de la zone d'écriture (sur cet appareil)
-const TEXT_SIZES = [['small', 'Petit', 13], ['normal', 'Normal', 15], ['large', 'Grand', 18]];
+const TEXT_SIZES = [['small', 'Petit', 13], ['normal', 'Normal', 15], ['large', 'Grand', 18], ['xlarge', 'Très grand', 21]];
 function getTextSize() {
   try { const v = localStorage.getItem('textSize'); return TEXT_SIZES.some(([x]) => x === v) ? v : 'normal'; } catch { return 'normal'; }
 }
