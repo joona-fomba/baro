@@ -195,7 +195,7 @@ input, textarea { font: inherit; color: inherit; }
 .tabs button.active { color: var(--text); font-weight: 800; }
 .tabs button.active .tab-ico { background: var(--soft-strong); }
 .tab-dot { position: absolute; top: -2px; left: 38px; width: 11px; height: 11px; border-radius: 50%; background: var(--brand); border: 2px solid var(--panel); }
-.fav-icon { font-size: 13px; }
+.fav-icon, .top-icon { font-size: 13px; }
 /* 👆 Glisser une discussion vers la gauche : archiver */
 #tab-chats { overflow-x: hidden; }
 #tab-chats .row { position: relative; touch-action: pan-y; }

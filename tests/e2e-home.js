@@ -172,6 +172,40 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await swipe('sami', 130);
   await assert(await waitFor(bl, `!state.archived['u:${c.user.id}'] && (${rows}).includes('sami') && (${rows}).length === 3`), 'glissé à nouveau : sami revient dans la liste');
 
+  // ---- 📌 Épingler 3 discussions en haut ----
+  const pinVia = async (key, label) => {
+    await bl.ev(`openChatActions(convByKey('${key}')); 0`);
+    await waitFor(bl, `$('#modal #rowTop')?.textContent === '${label}'`);
+    await bl.ev(`$('#modal #rowTop').click(); 0`);
+  };
+  await assert(await bl.ev(`(${rows}).at(-1) === 'sami'`), 'avant : sami est en bas de la liste (message le plus ancien)');
+  await pinVia(`u:${c.user.id}`, '📌 Épingler en haut');
+  await assert(await waitFor(bl, `(${rows})[0] === 'sami' && !!document.querySelector('#tab-chats .row .top-icon') && $('#toast').textContent.includes('épinglé en haut')`), '« 📌 Épingler en haut » : sami monte tout en haut (avec 📌)');
+  await pinVia(`u:${b.user.id}`, '📌 Épingler en haut');
+  await assert(await waitFor(bl, `(${rows}).slice(0, 2).join() === 'omar,sami'`), 'omar épinglé ensuite : omar puis sami en haut');
+  const sa3 = await sock(a.token);
+  await call(sa3, 'group:create', { name: 'Sport', memberIds: [b.user.id] });
+  await assert(await waitFor(bl, `(${rows}).length === 4`), '(nouveau groupe « Sport » : 4 discussions)');
+  await assert(await bl.ev(`(${rows}).slice(0, 2).join() === 'omar,sami'`), 'les épinglées restent au-dessus du groupe le plus récent');
+  await pinVia(`g:${gid}`, '📌 Épingler en haut');
+  await assert(await waitFor(bl, `Object.keys(state.topConvs).length === 3 && (${rows}).slice(0, 3).join() === 'Famille,omar,sami'`), '3 discussions épinglées : Famille, omar, sami');
+  await shot(bl, 'home-11-epingles.png');
+  const sport = await bl.ev(`state.groups.find((g) => g.name === 'Sport').key`);
+  await pinVia(sport, '📌 Épingler en haut');
+  await assert(await waitFor(bl, `$('#toast').textContent.includes('3 discussions au maximum')`) && await bl.ev(`!state.topConvs['${sport}'] && (${rows})[3] === 'Sport'`), '4e : refusé, « Tu peux épingler 3 discussions au maximum »');
+  await bl.ev(`closeModal(); 0`);
+  const init2 = await call(sa3, 'init', {});
+  await assert(Object.keys(init2.topConvs || {}).length === 3, 'enregistré sur le serveur : mêmes épinglées sur mes autres appareils');
+  sa3.close();
+  await bl.ev(`setArchived(convByKey('u:${c.user.id}'), true); 0`);
+  await assert(await waitFor(bl, `!!state.archived['u:${c.user.id}'] && !state.topConvs['u:${c.user.id}']`), 'sami archivé : il n\'est plus épinglé');
+  await bl.ev(`setArchived(convByKey('u:${c.user.id}'), false); 0`);
+  await waitFor(bl, `!state.archived['u:${c.user.id}']`);
+  await pinVia(`u:${b.user.id}`, '📌 Désépingler');
+  await assert(await waitFor(bl, `!state.topConvs['u:${b.user.id}'] && (${rows})[0] === 'Famille'`), '« 📌 Désépingler » : omar reprend sa place normale');
+  await pinVia(`g:${gid}`, '📌 Désépingler');
+  await waitFor(bl, `!Object.keys(state.topConvs).length`);
+
   // ---- 📷 Statut tout de suite ----
   await bl.send('Page.setInterceptFileChooserDialog', { enabled: true });
   await assert(await bl.ev(shown('#statusCamBtn')), 'bouton 📷 en haut de l\'écran');

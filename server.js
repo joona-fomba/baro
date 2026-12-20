@@ -1050,6 +1050,14 @@ function unreadCounts(uid) {
   return { total, byKey };
 }
 const PUSH_TEST_DELAY = Number(process.env.PUSH_TEST_DELAY_MS) || 10000;
+// 📌 Discussions épinglées en haut de la liste (par personne)
+const MAX_TOP_CONVS = 3;
+function dropTopConv(user, key, drop = true) {
+  if (!drop || !user.topConvs?.[key]) return;
+  user.topConvs = { ...user.topConvs };
+  delete user.topConvs[key];
+  toUsers(user.id).emit('tops:changed', { topConvs: user.topConvs });
+}
 // force : même si Baro est à l'écran (📨 notification de test)
 function pushTo(userId, { title, body, tag, url, icon, msg, m, who, mention, call, callback, force }) {
   const user = userById(userId);
@@ -1159,6 +1167,7 @@ io.on('connection', (socket) => {
       muted: activeMutes(userById(uid)),
       archived: userById(uid).archived || {},
       favorites: userById(uid).favorites || {}, // ⭐ discussions favorites
+      topConvs: userById(uid).topConvs || {}, // 📌 discussions épinglées en haut
       removed: userById(uid).removed || {}, // 🗑️ discussions retirées (et quand)
       starred: userById(uid).starred || {},
       ...friendsState(uid),
@@ -1549,6 +1558,7 @@ io.on('connection', (socket) => {
     if (archived) list[key] = Date.now();
     else delete list[key];
     me.archived = list;
+    dropTopConv(me, key, archived); // (une discussion archivée n'est plus épinglée)
     save();
     toUsers(uid).emit('archives:changed', { archived: list }); // mes autres appareils
     return { archived: list };
@@ -1570,6 +1580,28 @@ io.on('connection', (socket) => {
     save();
     toUsers(uid).emit('favorites:changed', { favorites: list }); // mes autres appareils
     return { favorites: list };
+  });
+
+  // 📌 Épingler une discussion en haut de ma liste (3 au maximum, pour moi seulement)
+  on('conv:top', ({ friendId, groupId, pinned }) => {
+    let key;
+    if (groupId) key = 'g:' + requireGroup(groupId).id;
+    else { requireFriend(friendId); key = 'u:' + friendId; }
+    limit('archive');
+    const me = userById(uid);
+    const list = { ...(me.topConvs || {}) };
+    for (const k of Object.keys(list)) { // (ami retiré, groupe quitté : ne compte plus)
+      try { k.startsWith('g:') ? requireGroup(k.slice(2)) : requireFriend(k.slice(2)); } catch { delete list[k]; }
+    }
+    if (pinned) {
+      if (!list[key] && Object.keys(list).length >= MAX_TOP_CONVS) throw new Error(`Tu peux épingler ${MAX_TOP_CONVS} discussions au maximum : désépingle-en une d'abord`);
+      if (me.archived?.[key]) throw new Error('Désarchive d\'abord cette discussion pour l\'épingler');
+      list[key] = list[key] || Date.now();
+    } else delete list[key];
+    me.topConvs = list;
+    save();
+    toUsers(uid).emit('tops:changed', { topConvs: list }); // mes autres appareils
+    return { topConvs: list };
   });
 
   // 📨 Notification de test : envoyée quelques secondes plus tard (le temps de fermer Baro),
@@ -1597,6 +1629,7 @@ io.on('connection', (socket) => {
     for (const m of msgs) m.hiddenFor = [...(m.hiddenFor || []), uid];
     const me = userById(uid);
     me.removed = { ...(me.removed || {}), [key]: Date.now() };
+    dropTopConv(me, key, true);
     if (me.archived?.[key]) { // (plus rien à archiver)
       me.archived = { ...me.archived };
       delete me.archived[key];

@@ -818,7 +818,7 @@ function logoutLocal() {
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
   navigator.clearAppBadge?.().catch(() => {}); // 🔴 (déconnecté : plus de nombre sur l'icône)
-  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, favorites: {}, removed: {}, starred: {} });
+  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, favorites: {}, topConvs: {}, removed: {}, starred: {} });
   showAuth();
   renderNetBanner(); // déconnecté du compte : plus de bandeau
 }
@@ -894,6 +894,7 @@ function connect() {
   socket.on('mutes:changed', ({ muted }) => onMutes(muted));
   socket.on('archives:changed', ({ archived }) => onArchives(archived));
   socket.on('favorites:changed', ({ favorites }) => onFavorites(favorites));
+  socket.on('tops:changed', ({ topConvs }) => onTopConvs(topConvs));
   socket.on('conv:removed', ({ removed, key }) => onRemoved(removed, key)); // 🗑️ retirée depuis un autre appareil
   socket.on('pins:changed', ({ friendId, groupId }) => {
     const c = state.active;
@@ -951,7 +952,7 @@ async function refresh() {
   d.groups.forEach((g) => Object.assign(g, { type: 'group', key: 'g:' + g.id }));
   Object.assign(state, {
     me: d.me, friends: d.friends, groups: d.groups, incoming: d.incoming, outgoing: d.outgoing,
-    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, favorites: d.favorites || {}, removed: d.removed || {}, starred: d.starred || {},
+    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, favorites: d.favorites || {}, topConvs: d.topConvs || {}, removed: d.removed || {}, starred: d.starred || {},
   });
   if (E2E.readyFor !== state.me.id) {
     E2E.readyFor = state.me.id;
@@ -2125,6 +2126,7 @@ function chatRow(c) {
           c.mentioned && c.unread ? h('span', { class: 'badge mention-badge', title: 'On t\'a mentionné' }, '@') : null,
           isMutedConv(c) ? h('span', { class: 'mute-icon', title: 'En sourdine' }, '🔕') : null,
           isFavorite(c) ? h('span', { class: 'fav-icon', title: 'Favori' }, '⭐') : null,
+          isTopConv(c) && !isArchived(c) ? h('span', { class: 'top-icon', title: 'Épinglée en haut' }, '📌') : null,
           c.unread ? h('span', { class: 'badge' + (isMutedConv(c) ? ' muted' : '') }, c.unread) : null)))), c);
 }
 
@@ -2208,7 +2210,7 @@ function renderChats() {
           : h('span', { class: 'time' }, String(archived.length)))));
     }
     const main = all0.filter((c) => chatFilter === 'unread' ? c.unread || c.key === state.active?.key
-      : chatFilter === 'groups' ? isGroup(c) : chatFilter === 'favorites' ? isFavorite(c) : true);
+      : chatFilter === 'groups' ? isGroup(c) : chatFilter === 'favorites' ? isFavorite(c) : true).sort(byTopConv);
     if (!conversations().length) {
       nodes.push(h('p', { class: 'placeholder' }, "Tu n'as pas encore d'amis. Va dans l'onglet « Amis » pour en chercher."));
     } else if (!main.length) {
@@ -3767,6 +3769,29 @@ function onFavorites(favorites) {
 const favoriteRow = (c) => h('button', { type: 'button', class: 'sheet-action', id: 'rowFavorite', onclick: () => setFavorite(c, !isFavorite(c)) },
   isFavorite(c) ? '☆ Retirer des favoris' : '⭐ Ajouter aux favoris');
 
+// ---------- 📌 Discussions épinglées en haut de la liste (3 au maximum, partagé entre mes appareils) ----------
+const isTopConv = (c) => !!state.topConvs?.[c?.key];
+async function setTopConv(c, pinned) {
+  try {
+    const d = await emit('conv:top', { ...readTarget(c), pinned });
+    onTopConvs(d.topConvs);
+    closeModal();
+    toast(pinned ? `📌 ${convName(c)} épinglé en haut de la liste` : `${convName(c)} désépinglé`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function onTopConvs(topConvs) {
+  state.topConvs = topConvs || {};
+  renderChats();
+  if (modalRender) modalRender();
+}
+// (dernière épinglée tout en haut, puis les autres épinglées, puis le reste par date)
+const byTopConv = (a, b) => (state.topConvs?.[b.key] || 0) - (state.topConvs?.[a.key] || 0);
+const topConvRow = (c) => (isArchived(c) ? null
+  : h('button', { type: 'button', class: 'sheet-action', id: 'rowTop', onclick: () => setTopConv(c, !isTopConv(c)) },
+    isTopConv(c) ? '📌 Désépingler' : '📌 Épingler en haut'));
+
 // ---------- 🗑️ Retirer une discussion (pour moi seulement ; elle revient au prochain message) ----------
 const isRemoved = (c) => { const t = state.removed?.[c?.key]; return !!t && !((c.last?.at || 0) > t); };
 async function removeConv(c) {
@@ -3825,7 +3850,7 @@ function openChatActions(c) {
           onclick: () => { closeModal(); isGroup(fresh) ? joinGroupCall(fresh.id) : startCall(fresh.id, false); } },
         isGroup(fresh) ? '📹 Appel vidéo de groupe' : '📹 Appel vidéo'),
       ] : []),
-      favoriteRow(fresh), archiveRow(fresh), muteRow(fresh),
+      topConvRow(fresh), favoriteRow(fresh), archiveRow(fresh), muteRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
   };

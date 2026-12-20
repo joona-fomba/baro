@@ -5,6 +5,7 @@ Une version simplifiée de WhatsApp/Messenger, en application web.
 ## Ce qui fonctionne
 
 - **🏠 Écran principal** : grand titre « Baro », barre « 🔍 Rechercher… », filtres **Toutes / Non lues (nombre) / Groupes**, bouton rond **＋** en bas à droite (nouveau groupe, ajouter un ami, écrire à un ami) et **onglets en bas** (💬 Discussions, 📞 Appels, ⭕ Statuts, 👥 Amis) avec une pastille du nombre de discussions non lues. Ta photo est en haut à droite (la toucher : changer la photo ou la petite phrase).
+- **📌 Épingler en haut** : appui long sur une discussion → « 📌 Épingler en haut » : elle reste au-dessus des autres, même quand d'autres messages arrivent (3 au maximum, la dernière épinglée en premier ; enregistré sur le serveur). Archiver une discussion la désépingle.
 - **⭐ Favoris** : appui long sur une discussion → « ⭐ Ajouter aux favoris », puis filtre **Favoris** pour les retrouver d'un geste (enregistré sur le serveur : mêmes favoris sur tous tes appareils).
 - **👆 Glisser pour archiver** : glisse une discussion vers la gauche avec le doigt pour l'archiver (dans « Archivées » : pour la désarchiver).
 - **📷 Statut tout de suite** : bouton 📷 en haut de l'écran pour publier une photo ou une vidéo en statut.
