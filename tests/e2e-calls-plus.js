@@ -260,6 +260,22 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   await bl.ev(`document.querySelector('.wall-swatch[data-wall="none"]').click(); 0`);
   await assert(await waitFor(bl, `$('#messages').style.background.includes('rgb(213, 239, 227)')`), '« Par défaut » pour omar : il reprend le fond de toutes les discussions');
 
+  // ⚙️ Paramètres → « 🖼️ Fond d'écran des discussions » (pour toutes)
+  await bl.ev(`openChat('g:${gid}'); closeModal(); $('#menuBtn').click(); $('#settingsBtn').click(); 0`);
+  await assert(await waitFor(bl, `!!$('#modal #wallpaperBtn')`), '⚙️ Paramètres : « 🖼️ Fond d\'écran des discussions »');
+  await bl.ev(`$('#modal #wallpaperBtn').click(); 0`);
+  await assert(await waitFor(bl, `!!document.querySelector('.wall-swatch[data-wall="menthe"].active') && !$('#wallAll')`), 'le fond de toutes les discussions (« Menthe ») est coché');
+  await bl.ev(`document.querySelector('.wall-swatch[data-wall="ciel"]').click(); 0`);
+  await assert(await waitFor(bl, `$('#messages').style.background.includes('rgb(212, 229, 247)')`), 'depuis les Paramètres : le groupe passe en « Ciel »');
+  await assert(await bl.ev(`idbGet(wallKey('*')).then((w) => w?.preset === 'ciel')`), 'le fond « toutes les discussions » est bien gardé');
+  await shot(bl, 'cplus-fond-parametres.png');
+  // appui long sur une discussion de la liste → 🖼️ Fond d'écran
+  await bl.ev(`closeChat(); openChatActions(convByKey('u:${b.user.id}')); 0`);
+  await assert(await waitFor(bl, `[...document.querySelectorAll('#modal .sheet-action')].some((x) => x.textContent === "🖼️ Fond d'écran")`), 'appui long sur une discussion : « 🖼️ Fond d\'écran »');
+  await bl.ev(`[...document.querySelectorAll('#modal .sheet-action')].find((x) => x.textContent === "🖼️ Fond d'écran").click(); 0`);
+  await assert(await waitFor(bl, `!!$('#wallAll') && $('#modal').textContent.includes('omar')`), 'il ouvre le fond de cette discussion');
+  await bl.ev(`closeModal(); 0`);
+
   console.log('\nTOUT PASSE (appels audio, historique, rappeler, fond d\'écran)');
   await cleanup();
   process.exit(0);

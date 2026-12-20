@@ -1416,6 +1416,7 @@ function openSettings() {
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
     item('dataSaverBtn', dataSaver() ? '📊 Économie de données : activée' : '📊 Économie de données', openDataSaver),
     item('textSizeBtn', '🔤 Taille du texte : ' + TEXT_SIZES.find(([v]) => v === getTextSize())[1].toLowerCase(), openTextSize),
+    item('wallpaperBtn', "🖼️ Fond d'écran des discussions", () => openWallpaper(null)),
     item('notifBtn', '🔔 Notifications', openNotifSettings),
     item('soundBtn', '🎵 Sonneries et sons', openSoundSettings),
     item('busyBtn', activeBusy(state.me) ? '🗓️ Disponibilité : ' + busyLabel(activeBusy(state.me)) : '🗓️ Disponibilité (Occupé, En réunion)', openBusySettings),
@@ -2807,17 +2808,18 @@ async function applyWallpaper(key) {
 function wallpaperRow(c) {
   return h('button', { type: 'button', class: 'sheet-action', onclick: () => openWallpaper(c) }, "🖼️ Fond d'écran");
 }
+// (c = null : depuis ⚙️ Paramètres, fond de toutes les discussions)
 async function openWallpaper(c) {
   modalRender = null;
-  const key = convKey(c);
-  const current = await getWallpaper(key);
-  const all = h('input', { type: 'checkbox', id: 'wallAll' });
+  const key = c ? convKey(c) : '*';
+  const current = c ? await getWallpaper(key) : await idbGet(wallKey('*')).catch(() => null);
+  const all = h('input', { type: 'checkbox', id: 'wallAll', checked: !c });
   const choose = async (w) => {
     const target = all.checked ? '*' : key;
     try {
       if (w) await idbSet(wallKey(target), w);
       else await idbDel(wallKey(target));
-      if (all.checked) await idbDel(wallKey(key)); // (sinon son fond à elle resterait par-dessus)
+      if (all.checked && key !== '*') await idbDel(wallKey(key)); // (sinon son fond à elle resterait par-dessus)
     } catch { return toast("Impossible d'enregistrer le fond d'écran sur cet appareil"); }
     closeModal();
     if (state.active) applyWallpaper(state.active.key);
@@ -2835,13 +2837,15 @@ async function openWallpaper(c) {
     },
   }, '📷 Choisir une photo de mon téléphone');
   showModal("🖼️ Fond d'écran", [
-    h('p', { class: 'muted', style: 'margin:0 0 10px' }, `Pour la discussion « ${convName(c)} ». Il est gardé sur cet appareil seulement : ton ami ne le voit pas.`),
+    h('p', { class: 'muted', style: 'margin:0 0 10px' }, c
+      ? `Pour la discussion « ${convName(c)} ». Il est gardé sur cet appareil seulement : ton ami ne le voit pas.`
+      : 'Pour toutes tes discussions (sauf celles qui ont leur propre fond). Gardé sur cet appareil seulement : tes amis ne le voient pas.'),
     h('div', { class: 'wall-grid' },
       swatch('Par défaut', '', null, !current),
       ...WALLPAPERS.map(([id, label, css]) => swatch(label, css, { preset: id }, current?.preset === id)),
       current?.photo ? swatch('Ma photo', wallCss(current), current, true) : null),
     photo,
-    h('label', { class: 'notif-opt' }, all, h('span', {}, 'Pour toutes mes discussions')),
+    c ? h('label', { class: 'notif-opt' }, all, h('span', {}, 'Pour toutes mes discussions')) : null,
   ]);
 }
 
@@ -3880,7 +3884,7 @@ function openChatActions(c) {
           onclick: () => { closeModal(); isGroup(fresh) ? joinGroupCall(fresh.id) : startCall(fresh.id, false); } },
         isGroup(fresh) ? '📹 Appel vidéo de groupe' : '📹 Appel vidéo'),
       ] : []),
-      topConvRow(fresh), favoriteRow(fresh), archiveRow(fresh), muteRow(fresh),
+      topConvRow(fresh), favoriteRow(fresh), archiveRow(fresh), muteRow(fresh), wallpaperRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
   };
