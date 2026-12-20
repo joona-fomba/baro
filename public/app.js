@@ -1386,6 +1386,7 @@ function openSettings() {
   showModal('⚙️ Paramètres', [h('div', { class: 'settings-list' },
     item('phoneBtn', '📱 Ouvrir sur mon téléphone', openPhone),
     item('testCallsBtn', '📶 Tester les appels', () => testCalls()),
+    item('dataSaverBtn', dataSaver() ? '📊 Économie de données : activée' : '📊 Économie de données', openDataSaver),
     item('notifBtn', '🔔 Notifications', openNotifSettings),
     item('soundBtn', '🎵 Sonneries et sons', openSoundSettings),
     item('busyBtn', activeBusy(state.me) ? '🗓️ Disponibilité : ' + busyLabel(activeBusy(state.me)) : '🗓️ Disponibilité (Occupé, En réunion)', openBusySettings),
@@ -6255,7 +6256,50 @@ function startCallClock() {
 
 // 📹 Caméra en 720×480 à 24 images/s au plus : net sur un téléphone, et bien plus léger que la HD 1280×720
 // (moins de données à envoyer : la vidéo tient sur une connexion faible et le téléphone chauffe moins)
-const camConstraints = (facingMode) => ({ facingMode, width: { ideal: 720, max: 720 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 30 } });
+// 📊 Économie de données : 480×360 à 15 images/s
+const camSize = () => (dataSaver()
+  ? { width: { ideal: 480, max: 480 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 } }
+  : { width: { ideal: 720, max: 720 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 30 } });
+const camConstraints = (facingMode) => ({ facingMode, ...camSize() });
+
+// ---------- 📊 Économie de données (« vidéo légère », réglage de ce téléphone) ----------
+// Pour ceux qui ont peu de forfait : la vidéo des appels est limitée à 300 kbit/s (≈ 2 Mo par minute
+// au lieu de ≈ 11 Mo), en 480×360 et 15 images/s. Le son ne change pas.
+const SAVER_MAX = { maxBitrate: 300000, maxFramerate: 15 };
+function dataSaver() {
+  try { return localStorage.getItem('dataSaver') === '1'; } catch { return false; }
+}
+function setDataSaver(on) {
+  try { on ? localStorage.setItem('dataSaver', '1') : localStorage.removeItem('dataSaver'); } catch { /* stockage indisponible */ }
+  applyDataSaverNow();
+}
+// Pendant un appel : appliqué tout de suite (caméra et débit), sans raccrocher
+async function applyDataSaverNow() {
+  for (const stream of [call.stream, gc.stream]) {
+    const t = stream?.getVideoTracks()[0];
+    if (t) await t.applyConstraints(camSize()).catch(() => {});
+  }
+  if (call.pc) await applyVideoLevel(call.pc, call.vq?.v || 'good');
+  for (const p of gc.peers?.values() || []) await applyVideoLevel(p.pc, p.vq?.v || 'good');
+  if (call.pc && call.ready && !call.reconnect) updateCallQuality();
+}
+function openDataSaver() {
+  modalRender = () => {
+    const on = dataSaver();
+    showModal('📊 Économie de données', [
+      h('label', { class: 'notif-opt' },
+        h('input', { type: 'checkbox', id: 'dataSaverToggle', checked: on, onchange: (e) => { setDataSaver(e.target.checked); toast(e.target.checked ? '📊 Vidéo légère activée' : 'Vidéo normale'); modalRender(); } }),
+        h('div', {}, h('div', { class: 'name' }, 'Vidéo légère pendant les appels'),
+          h('div', { class: 'muted' }, 'Pour ceux qui ont peu de forfait. L\'image est un peu moins nette, le son ne change pas.'))),
+      h('div', { class: 'saver-table' },
+        h('div', { class: on ? '' : 'on' }, h('b', {}, '📹 Vidéo normale'), h('span', {}, 'jusqu\'à ≈ 11 Mo par minute')),
+        h('div', { class: on ? 'on' : '' }, h('b', {}, '📊 Vidéo légère'), h('span', {}, '≈ 2 Mo par minute au plus')),
+        h('div', {}, h('b', {}, '📞 Appel audio'), h('span', {}, '≈ 0,5 Mo par minute'))),
+      h('p', { class: 'muted', style: 'font-size:13px;margin-top:10px' }, 'Réglage de ce téléphone seulement. Il compte pour l\'image que TU envoies : ton ami peut l\'activer aussi de son côté. Pendant un appel, le changement est immédiat.'),
+    ]);
+  };
+  modalRender();
+}
 async function getMedia() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error(`${call.audio ? 'Le micro' : 'La caméra'} n'est accessible qu'en https ou sur localhost`);
   call.stream = await navigator.mediaDevices.getUserMedia(call.audio ? { audio: true } : { video: camConstraints('user'), audio: true }); // caméra avant au départ
@@ -6663,7 +6707,8 @@ function showCallQuality(level, m) {
   if (!level) return el.classList.add('hidden');
   el.className = 'call-quality q-' + level;
   const light = call.vq?.v && call.vq.v !== 'good' && hasVideoSender(call.pc); // 🔄 image allégée en ce moment
-  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}${call.vq?.paused ? ' · 📵 ta vidéo en pause' : light ? ' · 📉 image allégée' : ''}`;
+  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}${call.vq?.paused ? ' · 📵 ta vidéo en pause' : light ? ' · 📉 image allégée'
+    : dataSaver() && hasVideoSender(call.pc) ? ' · 📊 vidéo légère' : ''}`;
   el.title = m ? qualityDetail(m) : '';
   call.qPoor = level === 'poor' ? (call.qPoor || 0) + 1 : 0;
   const camOn = call.stream?.getVideoTracks().some((t) => t.enabled);
@@ -6781,7 +6826,7 @@ async function onCallQuality(level, m) {
   call.vq ||= {};
   const changed = adaptVideo(call.vq, level);
   if (call.vq.v && call.vq.v !== 'good') await applyVideoLevel(call.pc, call.vq.v); // (aussi pour une caméra allumée après)
-  else if (changed) await applyVideoLevel(call.pc, 'good');
+  else if (changed || dataSaver()) await applyVideoLevel(call.pc, 'good'); // (📊 vidéo légère : plafond dès le début)
   if (changed && hasVideoSender(call.pc)) {
     toast(changed === 'good' ? '📈 Connexion meilleure : image de nouveau en bonne qualité'
       : changed === 'poor' ? '📉 Connexion faible : image très allégée pour éviter les coupures'
@@ -6800,6 +6845,11 @@ const VIDEO_STEPS = {
   poor: { maxBitrate: 150000, scaleResolutionDownBy: 3, maxFramerate: 12 },
 };
 const Q_ORDER = { good: 0, fair: 1, poor: 2 };
+// 📊 Économie de données : jamais plus de 300 kbit/s ni 15 images/s, même avec une bonne connexion
+function videoStep(level) {
+  const s = VIDEO_STEPS[level];
+  return dataSaver() ? { ...s, maxBitrate: Math.min(s.maxBitrate, SAVER_MAX.maxBitrate), maxFramerate: Math.min(s.maxFramerate, SAVER_MAX.maxFramerate) } : s;
+}
 const hasVideoSender = (pc) => !!pc?.getSenders().some((s) => s.track?.kind === 'video');
 // Décide sans changer sans arrêt : on baisse après 2 mesures moins bonnes, on remonte d'un cran après 3 meilleures.
 // Renvoie le nouveau niveau, ou null si rien ne change.
@@ -6824,7 +6874,7 @@ async function applyVideoLevel(pc, level) {
     if (s.track?.kind !== 'video') continue;
     const p = s.getParameters();
     if (!p.encodings?.length) p.encodings = [{}];
-    Object.assign(p.encodings[0], VIDEO_STEPS[level]);
+    Object.assign(p.encodings[0], videoStep(level));
     await s.setParameters(p).catch((e) => console.warn('Qualité vidéo :', e.message));
   }
 }
@@ -6840,7 +6890,7 @@ async function updateGroupQuality() {
       p.vq ||= {};
       const changed = adaptVideo(p.vq, level);
       if (p.vq.v && p.vq.v !== 'good') await applyVideoLevel(p.pc, p.vq.v);
-      else if (changed) await applyVideoLevel(p.pc, 'good');
+      else if (changed || dataSaver()) await applyVideoLevel(p.pc, 'good');
       const name = $('#gcallGrid').querySelector(`[data-id="${id}"] .tile-name`);
       if (!name) continue;
       let dot = name.querySelector('.tile-net');

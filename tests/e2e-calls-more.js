@@ -200,6 +200,22 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await bl.ev(`call.pc.onconnectionstatechange(); 0`);
   await assert(await waitFor(bl, `!call.reconnect && $('#toast').textContent.includes('Reconnecté')`), '« ✅ Reconnecté : l\'appel continue »');
   await assert(await waitFor(bo, `$('#remoteVideo').videoWidth > 0`, 10000) && await bo.ev(`!!call.pc && call.pc.connectionState === 'connected'`), 'omar voit toujours lena : même appel');
+
+  // 📊 Économie de données (« vidéo légère »), activée pendant l'appel
+  await bl.ev(`call.vq = {}; ${settings('dataSaverBtn')}`);
+  await assert(await waitFor(bl, `!!$('#modal #dataSaverToggle') && !$('#dataSaverToggle').checked && $('#modal').textContent.includes('11 Mo par minute')`), '⚙️ « 📊 Économie de données » : décochée, avec la consommation de chaque mode');
+  await bl.ev(`$('#dataSaverToggle').click(); 0`);
+  await assert(await waitFor(bl, `localStorage.getItem('dataSaver') === '1' && $('#dataSaverToggle').checked && $('#modal .saver-table .on')?.textContent.includes('Vidéo légère')`), 'cochée : « 📊 Vidéo légère activée »');
+  await shot(bl, 'cmore-economie.png');
+  const encS = JSON.parse(await waitFor(bl, `call.pc.getSenders().find((s) => s.track?.kind === 'video').getParameters().encodings[0].maxBitrate === 300000`) && await enc());
+  await assert(encS.maxBitrate === 300000 && encS.maxFramerate === 15, `tout de suite, pendant l'appel : 300 kbit/s et 15 images/s au plus (${encS.maxBitrate / 1000} kbit/s)`);
+  await assert(await waitFor(bl, `call.stream.getVideoTracks()[0].getSettings().width <= 480`), `caméra passée en ${await bl.ev(`call.stream.getVideoTracks()[0].getSettings().width + '×' + call.stream.getVideoTracks()[0].getSettings().height`)}`);
+  await bl.ev(`closeModal(); updateCallQuality(); 0`);
+  await assert(await waitFor(bl, `$('#callQuality').textContent.includes('📊 vidéo légère')`), 'la pastille l\'indique : « 📊 vidéo légère »');
+  await assert(await waitFor(bo, `$('#remoteVideo').videoWidth > 0 && $('#remoteVideo').videoWidth <= 480`, 15000), `omar voit toujours lena, en plus petit (${await bo.ev(`$('#remoteVideo').videoWidth`)} pixels de large)`);
+  await shot(bl, 'cmore-economie-appel.png');
+  await bl.ev(`setDataSaver(false); 0`);
+  await assert(await waitFor(bl, `call.pc.getSenders().find((s) => s.track?.kind === 'video').getParameters().encodings[0].maxBitrate === 1500000 && !localStorage.getItem('dataSaver')`), 'désactivée : retour à la vidéo normale (1,5 Mbit/s), sans raccrocher');
   await shot(bl, 'cmore-video-deux-cotes.png');
   await bl.ev(`$('#hangupBtn').click(); 0`);
   await waitFor(bo, overlayClosed);
