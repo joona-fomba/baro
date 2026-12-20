@@ -818,7 +818,7 @@ function logoutLocal() {
   lockSave(null); // le verrouillage est lié au compte connecté sur cet appareil
   unlock();
   navigator.clearAppBadge?.().catch(() => {}); // 🔴 (déconnecté : plus de nombre sur l'icône)
-  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, removed: {}, starred: {} });
+  Object.assign(state, { token: null, me: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], openReports: 0, active: null, messages: [], typing: {}, statusGroups: [], statusHidden: [], statusMuted: [], muted: {}, archived: {}, favorites: {}, removed: {}, starred: {} });
   showAuth();
   renderNetBanner(); // déconnecté du compte : plus de bandeau
 }
@@ -893,6 +893,7 @@ function connect() {
   socket.on('messages:expired', ({ ids }) => onExpired(ids));
   socket.on('mutes:changed', ({ muted }) => onMutes(muted));
   socket.on('archives:changed', ({ archived }) => onArchives(archived));
+  socket.on('favorites:changed', ({ favorites }) => onFavorites(favorites));
   socket.on('conv:removed', ({ removed, key }) => onRemoved(removed, key)); // 🗑️ retirée depuis un autre appareil
   socket.on('pins:changed', ({ friendId, groupId }) => {
     const c = state.active;
@@ -950,7 +951,7 @@ async function refresh() {
   d.groups.forEach((g) => Object.assign(g, { type: 'group', key: 'g:' + g.id }));
   Object.assign(state, {
     me: d.me, friends: d.friends, groups: d.groups, incoming: d.incoming, outgoing: d.outgoing,
-    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, removed: d.removed || {}, starred: d.starred || {},
+    blocked: d.blocked, openReports: d.openReports, muted: d.muted || {}, archived: d.archived || {}, favorites: d.favorites || {}, removed: d.removed || {}, starred: d.starred || {},
   });
   if (E2E.readyFor !== state.me.id) {
     E2E.readyFor = state.me.id;
@@ -1023,12 +1024,31 @@ function setTheme(pref) {
   try { pref === 'auto' ? localStorage.removeItem('theme') : localStorage.setItem('theme', pref); } catch { /* stockage indisponible */ }
   window.applyTheme?.();
 }
+// 🎨 Couleur de Baro (boutons, onglets, bulles envoyées…), sur cet appareil seulement
+const ACCENTS = [['violet', 'Violet', '#4a5fd8'], ['green', 'Vert', '#1e9e6a'], ['blue', 'Bleu', '#1a73e8'], ['orange', 'Orange', '#d9650a'], ['pink', 'Rose', '#d63384']];
+function getAccent() {
+  try { return localStorage.getItem('accent') || 'violet'; } catch { return 'violet'; }
+}
+function setAccent(accent) {
+  try { accent === 'violet' ? localStorage.removeItem('accent') : localStorage.setItem('accent', accent); } catch { /* stockage indisponible */ }
+  window.applyTheme?.();
+}
 function openTheme() {
-  modalRender = null;
-  const current = getTheme();
-  showModal('Thème', THEMES.map(([value, label, hint]) => h('label', { class: 'row theme-option' },
-    h('input', { type: 'radio', name: 'theme', checked: value === current, onchange: () => { setTheme(value); closeModal(); } }),
-    h('div', { class: 'body' }, h('div', { class: 'name' }, label), hint ? h('div', { class: 'preview' }, hint) : null))));
+  modalRender = () => {
+    const current = getTheme(), accent = getAccent();
+    showModal('🎨 Thème et couleur', [
+      ...THEMES.map(([value, label, hint]) => h('label', { class: 'row theme-option' },
+        h('input', { type: 'radio', name: 'theme', checked: value === current, onchange: () => { setTheme(value); modalRender(); } }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, label), hint ? h('div', { class: 'preview' }, hint) : null))),
+      h('h4', { class: 'accent-title' }, 'Couleur de Baro'),
+      h('div', { class: 'accent-list', role: 'radiogroup', 'aria-label': 'Couleur de Baro' },
+        ...ACCENTS.map(([value, label, color]) => h('button', {
+          type: 'button', class: 'accent-opt' + (value === accent ? ' on' : ''), id: 'accent-' + value, role: 'radio', 'aria-checked': String(value === accent),
+          onclick: () => { setAccent(value); modalRender(); },
+        }, h('span', { class: 'accent-dot', style: `background:${color}` }, value === accent ? '✓' : ''), label))),
+    ]);
+  };
+  modalRender();
 }
 $('#themeBtn').onclick = openTheme;
 $('#starredBtn').onclick = openStarred;
@@ -2087,9 +2107,11 @@ function chatRow(c) {
   const draft = state.active?.key !== c.key && getDraft(c.key); // pas pour la discussion ouverte : on le voit déjà
   const waiting = outboxFor(c.key).at(-1); // 📶 dernier message pas encore parti
   const time = c.last?.at || c.createdAt;
-  return h('button', {
-    type: 'button', class: 'row' + (state.active?.key === c.key ? ' active' : ''), onclick: () => openChat(c.key),
-    oncontextmenu: (e) => { e.preventDefault(); openChatActions(c); },
+  return swipeToArchive(h('button', {
+    type: 'button', class: 'row' + (state.active?.key === c.key ? ' active' : ''),
+    onclick: (e) => { if (!e.currentTarget.dataset.swiped) openChat(c.key); },
+    oncontextmenu: (e) => { e.preventDefault(); if (!e.currentTarget.classList.contains('swiping')) openChatActions(c); },
+    'data-swipe-label': isArchived(c) ? '📤 Désarchiver' : '🗄️ Archiver',
   },
     h('div', { class: c.online ? 'dot-online' : '' }, zoomConv(c, 48)),
     h('div', { class: 'body' },
@@ -2102,11 +2124,46 @@ function chatRow(c) {
         h('span', { class: 'row-icons' },
           c.mentioned && c.unread ? h('span', { class: 'badge mention-badge', title: 'On t\'a mentionné' }, '@') : null,
           isMutedConv(c) ? h('span', { class: 'mute-icon', title: 'En sourdine' }, '🔕') : null,
-          c.unread ? h('span', { class: 'badge' + (isMutedConv(c) ? ' muted' : '') }, c.unread) : null))));
+          isFavorite(c) ? h('span', { class: 'fav-icon', title: 'Favori' }, '⭐') : null,
+          c.unread ? h('span', { class: 'badge' + (isMutedConv(c) ? ' muted' : '') }, c.unread) : null)))), c);
+}
+
+// 👆 Glisser une discussion vers la gauche (doigt) : archivée d'un geste (ou désarchivée, dans « Archivées »)
+const SWIPE_AT = 90; // px à parcourir pour valider
+function swipeToArchive(el, c) {
+  let x0 = null, y0 = 0, dx = 0, active = false;
+  const reset = () => { el.style.transform = ''; el.classList.remove('swiping', 'swipe-ready'); x0 = null; active = false; };
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; active = false;
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (x0 === null) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!active) {
+      if (mx < -12 && Math.abs(mx) > Math.abs(my) * 1.5) active = true; // geste horizontal vers la gauche
+      else if (Math.abs(my) > 12 || mx > 12) { x0 = null; return; } // défilement : on laisse faire
+      else return;
+    }
+    dx = Math.max(-150, Math.min(0, mx));
+    el.classList.add('swiping');
+    el.classList.toggle('swipe-ready', dx <= -SWIPE_AT);
+    el.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  el.addEventListener('touchend', () => {
+    if (!active) { x0 = null; return; }
+    const go = dx <= -SWIPE_AT;
+    reset();
+    el.dataset.swiped = '1'; // (le « clic » qui suit le geste n'ouvre pas la discussion)
+    setTimeout(() => delete el.dataset.swiped, 400);
+    if (go) { navigator.vibrate?.(15); setArchived(c, !isArchived(c)); }
+  });
+  el.addEventListener('touchcancel', reset);
+  return el;
 }
 
 let archiveView = false; // liste des discussions archivées affichée
-let chatFilter = 'all'; // filtre de la liste : all / unread / groups
+let chatFilter = 'all'; // filtre de la liste : all / unread / favorites / groups
 
 // ➕ Bouton rond : nouvelle discussion (avec un ami) ou nouveau groupe
 function openNewChat() {
@@ -2140,7 +2197,7 @@ function renderChats() {
     const chip = (id, label, extra) => h('button', { type: 'button', class: 'chip' + (chatFilter === id ? ' on' : ''), id: 'chip-' + id,
       'aria-pressed': String(chatFilter === id), onclick: () => { chatFilter = id; renderChats(); } }, label, extra ? h('span', { class: 'chip-n' }, extra) : null);
     nodes.push(h('div', { class: 'chips' }, chip('all', 'Toutes'),
-      chip('unread', 'Non lues', unreadConvs ? (unreadConvs > 99 ? 'Plus de 99' : String(unreadConvs)) : ''), chip('groups', 'Groupes')));
+      chip('unread', 'Non lues', unreadConvs ? (unreadConvs > 99 ? 'Plus de 99' : String(unreadConvs)) : ''), chip('favorites', 'Favoris'), chip('groups', 'Groupes')));
     if (archived.length && chatFilter === 'all') {
       const unread = archived.filter((c) => c.unread).length;
       nodes.push(h('button', { type: 'button', class: 'row archive-row', onclick: () => { archiveView = true; renderChats(); panel.scrollTop = 0; } },
@@ -2151,12 +2208,13 @@ function renderChats() {
           : h('span', { class: 'time' }, String(archived.length)))));
     }
     const main = all0.filter((c) => chatFilter === 'unread' ? c.unread || c.key === state.active?.key
-      : chatFilter === 'groups' ? isGroup(c) : true);
+      : chatFilter === 'groups' ? isGroup(c) : chatFilter === 'favorites' ? isFavorite(c) : true);
     if (!conversations().length) {
       nodes.push(h('p', { class: 'placeholder' }, "Tu n'as pas encore d'amis. Va dans l'onglet « Amis » pour en chercher."));
     } else if (!main.length) {
       nodes.push(h('p', { class: 'placeholder' }, chatFilter === 'unread' ? 'Aucun message non lu 👍'
         : chatFilter === 'groups' ? 'Tu n\'es dans aucun groupe. Touche ＋ pour en créer un.'
+        : chatFilter === 'favorites' ? 'Aucun favori pour l\'instant. Appui long sur une discussion → « ⭐ Ajouter aux favoris ».'
         : archived.length ? 'Toutes tes discussions sont archivées.' : 'Aucune discussion pour le moment.'));
     }
     main.forEach((c) => nodes.push(chatRow(c)));
@@ -3689,6 +3747,26 @@ const archiveRow = (c) => (isArchived(c)
   ? h('button', { type: 'button', class: 'sheet-action', onclick: () => setArchived(c, false) }, '📤 Désarchiver la discussion')
   : h('button', { type: 'button', class: 'sheet-action', onclick: () => setArchived(c, true) }, '🗄️ Archiver la discussion'));
 
+// ---------- ⭐ Favoris (réglage personnel, partagé entre mes appareils) ----------
+const isFavorite = (c) => !!state.favorites?.[c?.key];
+async function setFavorite(c, favorite) {
+  try {
+    const d = await emit('conv:favorite', { ...readTarget(c), favorite });
+    onFavorites(d.favorites);
+    closeModal();
+    toast(favorite ? `⭐ ${convName(c)} ajouté aux favoris` : `${convName(c)} retiré des favoris`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function onFavorites(favorites) {
+  state.favorites = favorites || {};
+  renderChats();
+  if (modalRender) modalRender();
+}
+const favoriteRow = (c) => h('button', { type: 'button', class: 'sheet-action', id: 'rowFavorite', onclick: () => setFavorite(c, !isFavorite(c)) },
+  isFavorite(c) ? '☆ Retirer des favoris' : '⭐ Ajouter aux favoris');
+
 // ---------- 🗑️ Retirer une discussion (pour moi seulement ; elle revient au prochain message) ----------
 const isRemoved = (c) => { const t = state.removed?.[c?.key]; return !!t && !((c.last?.at || 0) > t); };
 async function removeConv(c) {
@@ -3747,7 +3825,7 @@ function openChatActions(c) {
           onclick: () => { closeModal(); isGroup(fresh) ? joinGroupCall(fresh.id) : startCall(fresh.id, false); } },
         isGroup(fresh) ? '📹 Appel vidéo de groupe' : '📹 Appel vidéo'),
       ] : []),
-      archiveRow(fresh), muteRow(fresh),
+      favoriteRow(fresh), archiveRow(fresh), muteRow(fresh),
       h('button', { type: 'button', class: 'sheet-action', onclick: () => { closeModal(); openChat(fresh.key); } }, '💬 Ouvrir la discussion'),
     ]);
   };
@@ -5346,6 +5424,9 @@ function renderStatuses() {
   }
   if (all.length) nodes.push(h('p', { class: 'status-tip' }, 'Astuce : appui long sur un statut pour masquer les statuts de cet ami.'));
   $('#tab-status').replaceChildren(...nodes);
+  // 🔵 Pastille sur l'onglet « Statuts » : un ami a publié quelque chose que je n'ai pas encore vu
+  $('#statusDot').classList.toggle('hidden', !unseen.length);
+  $('#statusDot').title = unseen.length ? `Nouveaux statuts : ${unseen.map((g) => g.user.username).join(', ')}` : '';
 }
 
 // ---- Masquer les statuts d'un ami (il n'en sait rien, on peut annuler) ----
@@ -5919,6 +6000,8 @@ function openComposer() {
   $('#composeText').focus();
 }
 $('#composeClose').onclick = closeComposer;
+// 📷 En haut de l'écran : publier tout de suite une photo (ou une vidéo) en statut
+$('#statusCamBtn').onclick = () => { openComposer(); $('#composePhoto').click(); };
 $('#composeColor').onclick = () => {
   composer.color = (composer.color + 1) % STATUS_COLORS.length;
   if (!composer.image && !composer.video) $('#statusComposer').style.background = STATUS_COLORS[composer.color]; // texte ou vocal

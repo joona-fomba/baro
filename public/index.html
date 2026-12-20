@@ -53,13 +53,14 @@
     <header class="side-head">
       <h1 class="app-title">Baro</h1>
       <div class="menu-wrap">
+        <button type="button" id="statusCamBtn" class="icon-btn" title="Publier une photo en statut" aria-label="Publier une photo en statut">📷</button>
         <div class="me" id="meBox"></div>
         <button type="button" id="menuBtn" class="icon-btn" title="Menu">⋮</button>
         <div id="menu" class="menu hidden">
           <button type="button" id="modBtn" class="hidden">Modération <span id="modBadge" class="badge hidden"></span></button>
           <button type="button" id="pushToggle" class="hidden">Activer les notifications</button>
           <button type="button" id="starredBtn">⭐ Messages favoris</button>
-          <button type="button" id="themeBtn">🌙 Thème</button>
+          <button type="button" id="themeBtn">🎨 Thème et couleur</button>
           <button type="button" id="lockBtn">🔐 Verrouillage</button>
           <button type="button" id="devicesBtn">🔒 Mes appareils</button>
           <button type="button" id="aboutBtn">📝 Ma petite phrase</button>
@@ -91,7 +92,7 @@
     <nav class="tabs">
       <button type="button" data-tab="chats" class="active"><span class="tab-ico">💬<span id="chatsBadge" class="badge hidden"></span></span><span class="tab-label">Discussions</span></button>
       <button type="button" data-tab="calls"><span class="tab-ico">📞<span id="callsBadge" class="badge hidden"></span></span><span class="tab-label">Appels</span></button>
-      <button type="button" data-tab="status"><span class="tab-ico">⭕</span><span class="tab-label">Statuts</span></button>
+      <button type="button" data-tab="status"><span class="tab-ico">⭕<span id="statusDot" class="tab-dot hidden" title="Nouveaux statuts"></span></span><span class="tab-label">Statuts</span></button>
       <button type="button" data-tab="friends"><span class="tab-ico">👥<span id="reqBadge" class="badge hidden"></span></span><span class="tab-label">Amis</span></button>
     </nav>
   </aside>

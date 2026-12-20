@@ -1158,6 +1158,7 @@ io.on('connection', (socket) => {
       openReports: moderator ? db.reports.filter((r) => r.status === 'open').length : 0,
       muted: activeMutes(userById(uid)),
       archived: userById(uid).archived || {},
+      favorites: userById(uid).favorites || {}, // ⭐ discussions favorites
       removed: userById(uid).removed || {}, // 🗑️ discussions retirées (et quand)
       starred: userById(uid).starred || {},
       ...friendsState(uid),
@@ -1551,6 +1552,24 @@ io.on('connection', (socket) => {
     save();
     toUsers(uid).emit('archives:changed', { archived: list }); // mes autres appareils
     return { archived: list };
+  });
+
+  // ⭐ Discussion favorite (pour moi seulement) : retrouvée d'un geste avec le filtre « Favoris »
+  on('conv:favorite', ({ friendId, groupId, favorite }) => {
+    let key;
+    if (groupId) key = 'g:' + requireGroup(groupId).id;
+    else { requireFriend(friendId); key = 'u:' + friendId; }
+    limit('archive');
+    const me = userById(uid);
+    const list = { ...(me.favorites || {}) };
+    if (favorite) {
+      if (!list[key] && Object.keys(list).length >= 100) throw new Error('100 favoris au maximum');
+      list[key] = list[key] || Date.now();
+    } else delete list[key];
+    me.favorites = list;
+    save();
+    toUsers(uid).emit('favorites:changed', { favorites: list }); // mes autres appareils
+    return { favorites: list };
   });
 
   // 📨 Notification de test : envoyée quelques secondes plus tard (le temps de fermer Baro),

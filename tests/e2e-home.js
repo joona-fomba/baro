@@ -90,7 +90,7 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await assert(await bl.ev(shown('#globalSearchBtn')) && await bl.ev(`$('#globalSearchBtn').textContent.includes('Rechercher')`), 'dessous : la barre « 🔍 Rechercher… »');
   await assert(await bl.ev(`(() => { const t = $('.tabs').getBoundingClientRect(); return Math.abs(t.bottom - innerHeight) < 2; })()`), 'les onglets sont tout en bas de l\'écran');
   await assert(await bl.ev(`[...document.querySelectorAll('.tabs .tab-label')].map((x) => x.textContent).join()`) === 'Discussions,Appels,Statuts,Amis', 'onglets : 💬 Discussions, 📞 Appels, ⭕ Statuts, 👥 Amis');
-  await assert(await bl.ev(`document.querySelectorAll('#tab-chats .chip').length === 3 && $('#chip-all').classList.contains('on')`), 'filtres « Toutes / Non lues / Groupes » (« Toutes » choisi)');
+  await assert(await bl.ev(`[...document.querySelectorAll('#tab-chats .chip')].map((x) => x.textContent).join() === 'Toutes,Non lues,Favoris,Groupes' && $('#chip-all').classList.contains('on')`), 'filtres « Toutes / Non lues / Favoris / Groupes » (« Toutes » choisi)');
   await assert(await bl.ev(`(${rows}).length === 3 && !document.querySelector('#tab-chats .new-group')`), '3 discussions, sans la ligne « Nouveau groupe » (elle passe dans ➕)');
   await assert(await bl.ev(`$('#chatsBadge').classList.contains('hidden')`), 'aucun non lu : pas de pastille sur « Discussions »');
 
@@ -125,6 +125,89 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await bl.ev(`$('#modal #fabGroup').click(); 0`);
   await assert(await waitFor(bl, `$('#modal').textContent.includes('Nom du groupe') || !!document.querySelector('#modal input[placeholder="Nom du groupe"]')`), '« 👥 Nouveau groupe » ouvre la création de groupe');
   await bl.ev(`closeModal(); 0`);
+
+  // ---- ⭐ Favoris ----
+  await bl.ev(`openChatActions(convByKey('u:${b.user.id}')); 0`);
+  await assert(await waitFor(bl, `$('#modal #rowFavorite')?.textContent === '⭐ Ajouter aux favoris'`), 'appui long sur omar : « ⭐ Ajouter aux favoris »');
+  await bl.ev(`$('#modal #rowFavorite').click(); 0`);
+  await assert(await waitFor(bl, `!!state.favorites['u:${b.user.id}'] && $('#toast').textContent.includes('ajouté aux favoris')`), 'omar est dans mes favoris');
+  await bl.ev(`$('#chip-favorites').click(); 0`);
+  await assert(await waitFor(bl, `(${rows}).join() === 'omar' && !!document.querySelector('#tab-chats .row .fav-icon')`), 'filtre « Favoris » : seulement omar (avec ⭐)');
+  await shot(bl, 'home-6-favoris.png');
+  // Retrouvé sur un autre appareil (enregistré sur le serveur)
+  const sa2 = await sock(a.token);
+  const init = await call(sa2, 'init', {});
+  sa2.close();
+  await assert(!!(init.favorites || {})['u:' + b.user.id], 'enregistré sur le serveur : retrouvé sur mes autres appareils');
+  await bl.ev(`openChatActions(convByKey('u:${b.user.id}')); 0`);
+  await waitFor(bl, `$('#modal #rowFavorite')?.textContent === '☆ Retirer des favoris'`);
+  await bl.ev(`$('#modal #rowFavorite').click(); 0`);
+  await assert(await waitFor(bl, `!state.favorites['u:${b.user.id}'] && $('#tab-chats').textContent.includes('Aucun favori')`), '« ☆ Retirer des favoris » : la liste des favoris est vide (avec une explication)');
+  await bl.ev(`$('#chip-all').click(); 0`);
+
+  // ---- 👆 Glisser vers la gauche pour archiver ----
+  await bl.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  const rowBox = (name) => bl.ev(`(() => { const r = [...document.querySelectorAll('#tab-chats .row')].find((x) => x.querySelector('.name')?.textContent === '${name}').getBoundingClientRect(); return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }; })()`);
+  const swipe = async (name, dist) => {
+    const p = await rowBox(name);
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
+    for (let i = 1; i <= 8; i++) { await bl.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x - (dist * i) / 8, y: p.y }] }); await sleep(20); }
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await swipe('sami', 40);
+  await sleep(500);
+  await assert(await bl.ev(`!state.archived['u:${c.user.id}'] && !state.active`), 'petit geste (40 px) : rien ne se passe (ni archivée, ni ouverte)');
+  // capture pendant le geste
+  { const p = await rowBox('sami');
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
+    for (let i = 1; i <= 6; i++) { await bl.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x - 20 * i, y: p.y }] }); await sleep(20); }
+    await assert(await bl.ev(`!!document.querySelector('#tab-chats .row.swipe-ready')`), 'pendant le geste : « 🗄️ Archiver » apparaît à droite');
+    await shot(bl, 'home-7-glisser.png');
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+  await assert(await waitFor(bl, `!!state.archived['u:${c.user.id}'] && !(${rows}).includes('sami') && !!document.querySelector('.archive-row')`), 'glissé vers la gauche : sami est archivé (rangée « Archivées »)');
+  await assert(await bl.ev(`!state.active`), 'et la discussion ne s\'est pas ouverte');
+  await bl.ev(`$('.archive-row').click(); 0`);
+  await waitFor(bl, `(${rows}).includes('sami')`);
+  await assert(await bl.ev(`document.querySelector('#tab-chats .row:not(.archive-row)').dataset.swipeLabel === '📤 Désarchiver'`), 'dans « Archivées », le geste propose « 📤 Désarchiver »');
+  await swipe('sami', 130);
+  await assert(await waitFor(bl, `!state.archived['u:${c.user.id}'] && (${rows}).includes('sami') && (${rows}).length === 3`), 'glissé à nouveau : sami revient dans la liste');
+
+  // ---- 📷 Statut tout de suite ----
+  await bl.send('Page.setInterceptFileChooserDialog', { enabled: true });
+  await assert(await bl.ev(shown('#statusCamBtn')), 'bouton 📷 en haut de l\'écran');
+  await bl.ev(`$('#statusCamBtn').click(); 0`);
+  await assert(await waitFor(bl, `!$('#statusComposer').classList.contains('hidden')`), '📷 : l\'écran « nouveau statut » s\'ouvre, avec le choix de la photo');
+  await bl.ev(`closeComposer(); 0`);
+  await bl.send('Page.setInterceptFileChooserDialog', { enabled: false });
+
+  // ---- 🔵 Pastille « nouveau statut » ----
+  await assert(await bl.ev(`$('#statusDot').classList.contains('hidden')`), 'pas de nouveau statut : pas de pastille sur ⭕ Statuts');
+  const sb2 = await sock(b.token);
+  await call(sb2, 'status:post', { text: 'Coucou tout le monde', bg: '#c62828' });
+  sb2.close();
+  await assert(await waitFor(bl, `!$('#statusDot').classList.contains('hidden') && $('#statusDot').title.includes('omar')`, 10000), 'omar publie un statut : pastille 🔵 sur ⭕ Statuts');
+  await bl.ev(`$('#toast').style.visibility = 'hidden'; 0`); // (pour la capture)
+  await shot(bl, 'home-8-statut.png');
+  await bl.ev(`$('#toast').style.visibility = ''; 0`);
+  await bl.ev(`document.querySelector('.tabs button[data-tab="status"]').click(); openStory('${b.user.id}'); 0`);
+  await sleep(1500);
+  await bl.ev(`closeStory(); 0`);
+  await assert(await waitFor(bl, `$('#statusDot').classList.contains('hidden')`, 10000), 'lena regarde le statut : la pastille disparaît');
+  await bl.ev(`document.querySelector('.tabs button[data-tab="chats"]').click(); 0`);
+
+  // ---- 🎨 Couleur ----
+  await bl.ev(`$('#themeBtn').click(); 0`);
+  await assert(await waitFor(bl, `document.querySelectorAll('#modal .accent-opt').length === 5 && $('#accent-violet').classList.contains('on')`), '🎨 « Thème et couleur » : 5 couleurs, violet choisi');
+  await bl.ev(`$('#accent-green').click(); 0`);
+  await assert(await waitFor(bl, `document.documentElement.dataset.accent === 'green' && getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() === '#1e9e6a' && $('#accent-green').classList.contains('on')`), 'vert choisi : Baro passe au vert tout de suite');
+  await shot(bl, 'home-9-couleur.png');
+  await bl.ev(`closeModal(); 0`);
+  await shot(bl, 'home-10-vert.png');
+  await bl.send('Page.reload', {});
+  await waitFor(bl, ready, 15000);
+  await assert(await bl.ev(`document.documentElement.dataset.accent === 'green' && getComputedStyle($('#newChatFab')).backgroundColor === 'rgb(30, 158, 106)'`), 'gardé après avoir rouvert Baro (bouton ＋ vert)');
+  await bl.ev(`setAccent('violet'); 0`);
+  await assert(await bl.ev(`!document.documentElement.dataset.accent && !localStorage.getItem('accent')`), 'retour au violet par défaut');
 
   // ---- Autres onglets : pas de 🔍 ni de ➕ ----
   await bl.ev(`document.querySelector('.tabs button[data-tab="calls"]').click(); 0`);

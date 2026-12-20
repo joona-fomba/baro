@@ -5,6 +5,11 @@ Une version simplifiée de WhatsApp/Messenger, en application web.
 ## Ce qui fonctionne
 
 - **🏠 Écran principal** : grand titre « Baro », barre « 🔍 Rechercher… », filtres **Toutes / Non lues (nombre) / Groupes**, bouton rond **＋** en bas à droite (nouveau groupe, ajouter un ami, écrire à un ami) et **onglets en bas** (💬 Discussions, 📞 Appels, ⭕ Statuts, 👥 Amis) avec une pastille du nombre de discussions non lues. Ta photo est en haut à droite (la toucher : changer la photo ou la petite phrase).
+- **⭐ Favoris** : appui long sur une discussion → « ⭐ Ajouter aux favoris », puis filtre **Favoris** pour les retrouver d'un geste (enregistré sur le serveur : mêmes favoris sur tous tes appareils).
+- **👆 Glisser pour archiver** : glisse une discussion vers la gauche avec le doigt pour l'archiver (dans « Archivées » : pour la désarchiver).
+- **📷 Statut tout de suite** : bouton 📷 en haut de l'écran pour publier une photo ou une vidéo en statut.
+- **🔵 Nouveau statut** : une pastille sur l'onglet ⭕ Statuts quand un ami a publié un statut que tu n'as pas encore vu.
+- **🎨 Couleur de Baro** : menu ⋮ → « 🎨 Thème et couleur » : violet, vert, bleu, orange ou rose (en clair comme en sombre, sur cet appareil).
 - **Comptes** : inscription, connexion, photo de profil, déconnexion, suppression du compte (RGPD).
 - **Petite phrase sous ton nom** (« Disponible », « Au travail 💼 »… 100 caractères max) : menu ⋮ → « 📝 Ma petite phrase », ou appui sur ta photo en haut à droite. Elle s'affiche chez tes amis (liste d'amis, fiche, photo en grand).
 - **« Vu à 14:32 »** : sous le nom d'un ami hors ligne, l'heure de sa dernière connexion (« vu hier à… », « vu lundi à… »). Menu ⋮ → « 🕒 Vu à… » pour la cacher. C'est réciproque : qui cache la sienne ne voit plus celle des autres.

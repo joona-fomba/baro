@@ -65,6 +65,21 @@
   --name-l: 72%;
   color-scheme: dark;
 }
+/* 🎨 Couleur de Baro (menu ⋮ → « Thème et couleur ») : violet par défaut, sinon vert, bleu, orange ou rose */
+:root[data-accent="green"] { --brand: #1e9e6a; --brand-dark: #157a51; --accent: #1e9e6a; --mine: #dcf3e6; --soft: #e2f4ec; --soft-strong: #cdebdc; --heading: #157a51; --auth-top: #157a51; }
+:root[data-accent="blue"] { --brand: #1a73e8; --brand-dark: #1557b0; --accent: #1a73e8; --mine: #dbe8fd; --soft: #e3eefc; --soft-strong: #cfe0fa; --heading: #1557b0; --auth-top: #1557b0; }
+:root[data-accent="orange"] { --brand: #d9650a; --brand-dark: #b05405; --accent: #d9650a; --mine: #fde6d2; --soft: #fdeee0; --soft-strong: #fadfc6; --heading: #b05405; --auth-top: #b05405; }
+:root[data-accent="pink"] { --brand: #d63384; --brand-dark: #a8256a; --accent: #d63384; --mine: #fadcec; --soft: #fbe6f1; --soft-strong: #f6d0e4; --heading: #a8256a; --auth-top: #a8256a; }
+:root[data-theme="dark"][data-accent="green"] { --brand: #3cc48a; --accent: #3cc48a; --mine: #1f5a43; --soft: #1f3a30; --soft-strong: #29503f; --heading: #8fe0b9; --auth-top: #0f3d2b; }
+:root[data-theme="dark"][data-accent="blue"] { --brand: #5d9cf5; --accent: #5d9cf5; --mine: #22427a; --soft: #1d2c47; --soft-strong: #26406b; --heading: #a9c8fb; --auth-top: #13294d; }
+:root[data-theme="dark"][data-accent="orange"] { --brand: #f0923d; --accent: #f0923d; --mine: #5b3b1c; --soft: #3a2a1b; --soft-strong: #54391f; --heading: #f9c999; --auth-top: #4a2a0b; }
+:root[data-theme="dark"][data-accent="pink"] { --brand: #ee6fae; --accent: #ee6fae; --mine: #5e2748; --soft: #3a2030; --soft-strong: #552b45; --heading: #f6b3d4; --auth-top: #4a1534; }
+.accent-title { margin: 18px 0 10px; font-size: 14px; color: var(--muted); }
+.accent-list { display: flex; flex-wrap: wrap; gap: 14px; }
+.accent-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; color: var(--text); padding: 2px; }
+.accent-dot { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 18px; border: 3px solid transparent; }
+.accent-opt.on .accent-dot { border-color: var(--panel); box-shadow: 0 0 0 2px var(--text); }
+.accent-opt.on { font-weight: 700; }
 html, body { height: 100%; }
 body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); font-size: 15px; }
 button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
@@ -177,6 +192,15 @@ input, textarea { font: inherit; color: inherit; }
 .tab-ico { position: relative; display: grid; place-items: center; width: 60px; height: 32px; border-radius: 16px; font-size: 20px; line-height: 1; }
 .tabs button.active { color: var(--text); font-weight: 800; }
 .tabs button.active .tab-ico { background: var(--soft-strong); }
+.tab-dot { position: absolute; top: -2px; left: 38px; width: 11px; height: 11px; border-radius: 50%; background: var(--brand); border: 2px solid var(--panel); }
+.fav-icon { font-size: 13px; }
+/* 👆 Glisser une discussion vers la gauche : archiver */
+#tab-chats { overflow-x: hidden; }
+#tab-chats .row { position: relative; touch-action: pan-y; }
+#tab-chats .row.swiping { transition: none; background: var(--panel); }
+#tab-chats .row:not(.swiping) { transition: transform .2s ease; }
+#tab-chats .row.swiping::after { content: attr(data-swipe-label); position: absolute; left: 100%; top: 0; bottom: 0; width: 150px; display: flex; align-items: center; padding-left: 18px; background: var(--muted); color: #fff; font-weight: 700; white-space: nowrap; }
+#tab-chats .row.swipe-ready::after { background: var(--brand); }
 .tab-ico .badge { position: absolute; top: -6px; left: 34px; font-size: 10.5px; min-width: 18px; height: 18px; padding: 0 5px; border: 2px solid var(--panel); background: var(--brand); box-sizing: content-box; }
 .tab-panel { flex: 1; overflow-y: auto; min-height: 0; }
 .tab-panel h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--brand); padding: 16px 16px 6px; }
