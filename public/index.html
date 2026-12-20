@@ -49,11 +49,11 @@
 
 <!-- Application -->
 <section id="app" class="app hidden">
-  <aside class="sidebar">
+  <aside class="sidebar" data-tab="chats">
     <header class="side-head">
-      <div class="me" id="meBox"></div>
+      <h1 class="app-title">Baro</h1>
       <div class="menu-wrap">
-        <button type="button" id="globalSearchBtn" class="icon-btn" title="Chercher dans toutes les discussions" aria-label="Chercher dans toutes les discussions">🔍</button>
+        <div class="me" id="meBox"></div>
         <button type="button" id="menuBtn" class="icon-btn" title="Menu">⋮</button>
         <div id="menu" class="menu hidden">
           <button type="button" id="modBtn" class="hidden">Modération <span id="modBadge" class="badge hidden"></span></button>
@@ -75,12 +75,8 @@
         <button type="button" id="pushBannerClose" class="icon-btn" title="Plus tard">✕</button>
       </div>
     </div>
-    <nav class="tabs">
-      <button type="button" data-tab="chats" class="active">Discussions</button>
-      <button type="button" data-tab="status">Statuts</button>
-      <button type="button" data-tab="friends">Amis <span id="reqBadge" class="badge hidden"></span></button>
-      <button type="button" data-tab="calls">Appels <span id="callsBadge" class="badge hidden"></span></button>
-    </nav>
+    <!-- 🔍 Barre de recherche (onglet Discussions) -->
+    <button type="button" id="globalSearchBtn" class="search-pill" title="Chercher dans toutes les discussions" aria-label="Chercher dans toutes les discussions"><span class="search-pill-icon">🔍</span>Rechercher…</button>
     <div id="tab-chats" class="tab-panel"></div>
     <div id="tab-calls" class="tab-panel hidden"></div>
     <div id="tab-status" class="tab-panel hidden"></div>
@@ -89,6 +85,15 @@
       <div id="searchResults"></div>
       <div id="friendLists"></div>
     </div>
+    <!-- ➕ Nouvelle discussion / nouveau groupe (bouton rond en bas à droite) -->
+    <button type="button" id="newChatFab" class="fab" title="Nouvelle discussion" aria-label="Nouvelle discussion">＋</button>
+    <!-- Onglets en bas de l'écran -->
+    <nav class="tabs">
+      <button type="button" data-tab="chats" class="active"><span class="tab-ico">💬<span id="chatsBadge" class="badge hidden"></span></span><span class="tab-label">Discussions</span></button>
+      <button type="button" data-tab="calls"><span class="tab-ico">📞<span id="callsBadge" class="badge hidden"></span></span><span class="tab-label">Appels</span></button>
+      <button type="button" data-tab="status"><span class="tab-ico">⭕</span><span class="tab-label">Statuts</span></button>
+      <button type="button" data-tab="friends"><span class="tab-ico">👥<span id="reqBadge" class="badge hidden"></span></span><span class="tab-label">Amis</span></button>
+    </nav>
   </aside>
 
   <main class="chat">

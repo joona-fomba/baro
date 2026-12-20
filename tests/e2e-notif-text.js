@@ -124,6 +124,10 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   // omar ouvre Baro sur son « téléphone » (sa clé de chiffrement est créée), notifications autorisées
   const bo = await openBrowser();
   await bo.send('Browser.grantPermissions', { origin: URL, permissions: ['notifications'] }).catch(() => {});
+  // (pas de VRAI abonnement de ce navigateur via Internet : ses notifications arrivaient en retard, au hasard,
+  // et brouillaient le test ; seul le « téléphone » ci-dessous est abonné)
+  await bo.send('Page.navigate', { url: URL }); await sleep(800);
+  await bo.ev(`localStorage.setItem('push-off', '1'); 0`);
   await login(bo, b.token);
   const deviceId = await bo.ev(`E2E.device.id`);
   // Son téléphone est abonné aux notifications (avec l'appareil de chiffrement de ce navigateur)
@@ -133,6 +137,9 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   const bl = await openBrowser();
   await login(bl, a.token);
   await bo.ev(setVisible(false)); // omar passe sur une autre appli
+  // (comme sur son téléphone, notifications activées : la page laisse le serveur prévenir, sans afficher
+  // sa propre notification simple, qui pouvait remplacer celle qu'on vérifie ici)
+  await bo.ev(`pushOn = true; 0`);
   await sleep(400);
 
   const pushes = () => received.filter((r) => r.path === '/omar');
@@ -141,10 +148,14 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   // Donne la notification au service worker d'omar et renvoie ce qu'il affiche
   const show = async (payload) => sw.ev(`(async () => {
     for (const n of await self.registration.getNotifications()) n.close();
+    // (la fermeture prend un instant : sinon on relirait l'ancienne notification)
+    for (let i = 0; i < 30 && (await self.registration.getNotifications()).length; i++) await new Promise((r) => setTimeout(r, 100));
     const ev = new PushEvent('push', { data: ${JSON.stringify(JSON.stringify(payload))} });
     self.dispatchEvent(ev);
     for (let i = 0; i < 40; i++) { const l = await self.registration.getNotifications(); if (l.length) return l.map((n) => ({ title: n.title, body: n.body, silent: n.silent, actions: n.actions.map((x) => x.title) }))[0]; await new Promise((r) => setTimeout(r, 100)); }
     return null; })()`);
+  // (le réglage est enregistré sur le téléphone un instant après : on réessaie jusqu'à 3 s)
+  const showUntil = async (p, ok) => { let n; for (let i = 0; i < 15; i++) { n = await show(p); if (ok(n)) return n; await sleep(200); } return n; };
   const omarConv = `friend('${b.user.id}')`;
 
   // ---- Message privé ----
@@ -204,22 +215,18 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   // 👀 décoché : la notification reste neutre
   await bo.ev(`$('#notifPreview').click(); $('#notifSave').click(); 0`);
   await waitFor(bo, `$('#modal').classList.contains('hidden')`);
-  await sleep(300);
-  const n5 = await show(p1);
+  const n5 = await showUntil(p1, (n) => n?.body === '🔒 Nouveau message');
   await assert(n5?.body === '🔒 Nouveau message', '👀 décoché : « 🔒 Nouveau message »');
   await bo.ev(`saveNotifPrefs({ ...notifPrefs(), preview: true }); 0`);
-  await sleep(300);
-  await assert((await show(p1))?.body === secret, '👀 recoché : le texte revient');
+  await assert((await showUntil(p1, (n) => n?.body === secret))?.body === secret, '👀 recoché : le texte revient');
 
   // 🔐 Baro verrouillé par un code : texte caché, et la case est grisée
   await bo.ev(`lockSave({ test: 1 }); 0`);
-  await sleep(300);
-  await assert((await show(p1))?.body === '🔒 Nouveau message', '🔐 verrouillage activé : le texte reste caché');
+  await assert((await showUntil(p1, (n) => n?.body === '🔒 Nouveau message'))?.body === '🔒 Nouveau message', '🔐 verrouillage activé : le texte reste caché');
   await bo.ev(`openNotifSettings(); 0`);
   await assert(await waitFor(bo, `$('#notifPreview').disabled && !$('#notifPreview').checked && $('#modalCard').textContent.includes('verrouillé par un code')`), 'et la case est grisée, avec l\'explication');
   await bo.ev(`closeModal(); lockSave(null); 0`);
-  await sleep(300);
-  await assert((await show(p1))?.body === secret, 'verrouillage retiré : le texte revient');
+  await assert((await showUntil(p1, (n) => n?.body === secret))?.body === secret, 'verrouillage retiré : le texte revient');
 
   // 🔕 Ne pas déranger, sur une plage qui contient l'heure actuelle
   const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -231,15 +238,13 @@ const readPush = (r) => JSON.parse(ece.decrypt(r.body, { version: 'aes128gcm', p
   await shot(bo, 'notifications-reglages.png');
   await bo.ev(`$('#notifSave').click(); 0`);
   await assert(await waitFor(bo, `$('#toast').textContent.startsWith('🔕 Ne pas déranger de')`), '« 🔕 Ne pas déranger de … à … » enregistré');
-  await sleep(300);
-  const n6 = await show(p1);
+  const n6 = await showUntil(p1, (n) => n?.silent === true);
   await assert(n6?.silent === true && n6.body === secret, '🔕 pendant les heures choisies : la notification arrive sans son ni vibration (texte visible)');
   const callPush = { title: 'lena', body: '📹 Appel vidéo entrant : touche pour répondre', tag: 'call:x', url: '/', to: b.user.id };
   await assert((await show(callPush))?.silent === true, '🔕 les appels aussi sont silencieux');
   // Plage qui passe minuit, hors de l'heure actuelle
   await bo.ev(`saveNotifPrefs({ ...notifPrefs(), from: '${hm(new Date(now + 2 * 3600e3))}', to: '${hm(new Date(now + 3 * 3600e3))}' }); 0`);
-  await sleep(300);
-  await assert((await show(p1))?.silent === false, 'en dehors des heures choisies : son normal');
+  await assert((await showUntil(p1, (n) => n?.silent === false))?.silent === false, 'en dehors des heures choisies : son normal');
   await assert(await bo.ev(`(() => { const s = notifPrefs(); saveNotifPrefs({ ...s, from: '22:00', to: '07:00' });
     const at = (h, m) => { const d = new Date(); d.setHours(h, m, 0, 0); return quietHours(d); };
     return at(23, 30) && at(3, 0) && at(6, 59) && !at(7, 0) && !at(12, 0) && !at(21, 59) && at(22, 0); })()`), 'de 22:00 à 07:00 : 23h30, 3h, 6h59 silencieux ; 7h, midi, 21h59 normaux');

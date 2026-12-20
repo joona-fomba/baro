@@ -4,8 +4,9 @@ Une version simplifiée de WhatsApp/Messenger, en application web.
 
 ## Ce qui fonctionne
 
+- **🏠 Écran principal** : grand titre « Baro », barre « 🔍 Rechercher… », filtres **Toutes / Non lues (nombre) / Groupes**, bouton rond **＋** en bas à droite (nouveau groupe, ajouter un ami, écrire à un ami) et **onglets en bas** (💬 Discussions, 📞 Appels, ⭕ Statuts, 👥 Amis) avec une pastille du nombre de discussions non lues. Ta photo est en haut à droite (la toucher : changer la photo ou la petite phrase).
 - **Comptes** : inscription, connexion, photo de profil, déconnexion, suppression du compte (RGPD).
-- **Petite phrase sous ton nom** (« Disponible », « Au travail 💼 »… 100 caractères max) : menu ⋮ → « 📝 Ma petite phrase », ou appui sous ton nom. Elle s'affiche chez tes amis (liste d'amis, fiche, photo en grand).
+- **Petite phrase sous ton nom** (« Disponible », « Au travail 💼 »… 100 caractères max) : menu ⋮ → « 📝 Ma petite phrase », ou appui sur ta photo en haut à droite. Elle s'affiche chez tes amis (liste d'amis, fiche, photo en grand).
 - **« Vu à 14:32 »** : sous le nom d'un ami hors ligne, l'heure de sa dernière connexion (« vu hier à… », « vu lundi à… »). Menu ⋮ → « 🕒 Vu à… » pour la cacher. C'est réciproque : qui cache la sienne ne voit plus celle des autres.
 - **Photo de profil en grand** : appui sur une photo de profil (liste des discussions, en-tête, fiche, onglet Amis, ta propre photo) pour la voir en grand.
 - **Amis** : recherche par pseudo, demandes d'ami (accepter, refuser, annuler), retrait d'un ami. **Lien d'invitation** personnel (onglet Amis → « Inviter un ami avec un lien ») à envoyer par SMS, WhatsApp… ou à faire scanner en **QR code** (appui sur le code pour l'afficher en grand) : qui l'ouvre et crée son compte (ou se connecte) devient directement ton ami. Le lien remplace aussi le code d'invitation `INVITE_CODE`. « Créer un nouveau lien » désactive l'ancien.

@@ -150,9 +150,34 @@ input, textarea { font: inherit; color: inherit; }
 .dot-online { position: relative; }
 .dot-online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; background: var(--accent); border: 2px solid var(--panel); border-radius: 50%; }
 
-.tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; }
-.tabs button { flex: 1; padding: 12px 4px; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; }
-.tabs button.active { color: var(--brand); border-bottom-color: var(--brand); }
+/* ---------- Écran principal : titre, recherche, filtres, ➕, onglets en bas ---------- */
+.sidebar { position: relative; }
+.sidebar > .side-head { height: 64px; background: var(--panel); padding: 0 8px 0 18px; }
+.app-title { font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--text); }
+.side-head .me .name, .side-head .me-about { display: none; } /* (nom et phrase : dans le menu ⋮ et en touchant la photo) */
+.side-head .me-busy { max-width: 120px; }
+.search-pill { display: flex; align-items: center; gap: 12px; margin: 2px 14px 8px; padding: 11px 18px; border-radius: 24px; background: var(--bg); color: var(--muted); font-size: 16px; text-align: left; flex: none; }
+.search-pill:hover { background: var(--ghost); }
+.search-pill-icon { font-size: 16px; opacity: .8; }
+.sidebar:not([data-tab="chats"]) .search-pill, .sidebar:not([data-tab="chats"]) .fab { display: none; }
+.chips { display: flex; gap: 8px; padding: 4px 14px 10px; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; padding: 7px 15px; border-radius: 20px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.chip:hover { background: var(--hover); }
+.chip.on { background: var(--soft-strong); border-color: var(--soft-strong); color: var(--text); }
+.chip-n { font-size: 12px; font-weight: 600; }
+.row .time.new { color: var(--brand); font-weight: 700; }
+.row-icons .badge:not(.muted):not(.mention-badge) { background: var(--brand); border-radius: 12px; min-width: 22px; height: 22px; font-size: 12px; }
+.fab { position: absolute; right: 18px; bottom: 86px; width: 58px; height: 58px; border-radius: 18px; background: var(--brand); color: #fff; font-size: 28px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.25); z-index: 5; }
+.fab:hover { background: var(--brand-dark); }
+.fab-friend { font-weight: 500; }
+.tab-panel#tab-chats { padding-bottom: 80px; } /* (le dernier nom n'est pas caché par ➕) */
+.tabs { display: flex; border-top: 1px solid var(--line); flex: none; background: var(--panel); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+.tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.tab-ico { position: relative; display: grid; place-items: center; width: 60px; height: 32px; border-radius: 16px; font-size: 20px; line-height: 1; }
+.tabs button.active { color: var(--text); font-weight: 800; }
+.tabs button.active .tab-ico { background: var(--soft-strong); }
+.tab-ico .badge { position: absolute; top: -6px; left: 34px; font-size: 10.5px; min-width: 18px; height: 18px; padding: 0 5px; border: 2px solid var(--panel); background: var(--brand); box-sizing: content-box; }
 .tab-panel { flex: 1; overflow-y: auto; min-height: 0; }
 .tab-panel h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--brand); padding: 16px 16px 6px; }
 .placeholder { padding: 30px 24px; text-align: center; color: var(--muted); line-height: 1.5; }

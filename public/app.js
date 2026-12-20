@@ -1000,6 +1000,7 @@ document.querySelectorAll('.tabs button').forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + b.dataset.tab));
+    document.querySelector('.sidebar').dataset.tab = b.dataset.tab; // (🔍 et ➕ seulement dans « Discussions »)
     if (b.dataset.tab === 'calls') renderCalls(); // (les appels manqués sont maintenant vus)
   };
 });
@@ -2092,7 +2093,7 @@ function chatRow(c) {
   },
     h('div', { class: c.online ? 'dot-online' : '' }, zoomConv(c, 48)),
     h('div', { class: 'body' },
-      h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), time ? h('span', { class: 'time' }, shortTime(time)) : null),
+      h('div', { class: 'top' }, h('span', { class: 'name' }, convName(c)), time ? h('span', { class: 'time' + (c.unread && !isMutedConv(c) ? ' new' : '') }, shortTime(time)) : null),
       h('div', { class: 'bottom' },
         h('span', { class: 'preview' + (typing || c.call?.length ? ' typing' : '') },
           typing || (c.call?.length ? `📹 Appel en cours (${c.call.length})`
@@ -2105,6 +2106,22 @@ function chatRow(c) {
 }
 
 let archiveView = false; // liste des discussions archivées affichée
+let chatFilter = 'all'; // filtre de la liste : all / unread / groups
+
+// ➕ Bouton rond : nouvelle discussion (avec un ami) ou nouveau groupe
+function openNewChat() {
+  const go = (fn) => () => { closeModal(); fn(); };
+  modalRender = null;
+  showModal('Nouvelle discussion', h('div', { class: 'settings-list' },
+    h('button', { type: 'button', id: 'fabGroup', onclick: go(openNewGroup) }, '👥 Nouveau groupe'),
+    h('button', { type: 'button', id: 'fabFriend', onclick: go(() => {
+      document.querySelector('.tabs button[data-tab="friends"]').click();
+      $('#searchInput').focus();
+    }) }, '👤 Ajouter un ami'),
+    ...[...state.friends].sort(byName).map((f) => h('button', { type: 'button', class: 'fab-friend', onclick: go(() => openChatFromFriends(f.id)) },
+      '💬 ', f.username))));
+}
+$('#newChatFab').onclick = openNewChat;
 function renderChats() {
   const panel = $('#tab-chats');
   const all = conversations().filter((c) => !isRemoved(c)); // 🗑️ (retirées : jusqu'au prochain message)
@@ -2117,9 +2134,14 @@ function renderChats() {
     nodes.push(h('p', { class: 'note' }, 'Ces discussions restent ici même quand un nouveau message arrive. Appui long (ou clic droit) sur l\'une d\'elles pour la désarchiver.'));
     archived.forEach((c) => nodes.push(chatRow(c)));
   } else {
-    nodes.push(h('button', { type: 'button', class: 'new-group', onclick: openNewGroup },
-      h('div', { class: 'avatar', style: 'width:40px;height:40px' }, '+'), 'Nouveau groupe'));
-    if (archived.length) {
+    // Filtres : Toutes / Non lues / Groupes
+    const all0 = all.filter((c) => !isArchived(c));
+    const unreadConvs = all0.filter((c) => c.unread).length;
+    const chip = (id, label, extra) => h('button', { type: 'button', class: 'chip' + (chatFilter === id ? ' on' : ''), id: 'chip-' + id,
+      'aria-pressed': String(chatFilter === id), onclick: () => { chatFilter = id; renderChats(); } }, label, extra ? h('span', { class: 'chip-n' }, extra) : null);
+    nodes.push(h('div', { class: 'chips' }, chip('all', 'Toutes'),
+      chip('unread', 'Non lues', unreadConvs ? (unreadConvs > 99 ? 'Plus de 99' : String(unreadConvs)) : ''), chip('groups', 'Groupes')));
+    if (archived.length && chatFilter === 'all') {
       const unread = archived.filter((c) => c.unread).length;
       nodes.push(h('button', { type: 'button', class: 'row archive-row', onclick: () => { archiveView = true; renderChats(); panel.scrollTop = 0; } },
         h('div', { class: 'archive-icon' }, '🗄️'),
@@ -2128,15 +2150,22 @@ function renderChats() {
           ? h('span', { class: 'badge muted', title: `${unread} discussion${unread > 1 ? 's' : ''} archivée${unread > 1 ? 's' : ''} avec des messages non lus` }, unread)
           : h('span', { class: 'time' }, String(archived.length)))));
     }
-    const main = all.filter((c) => !isArchived(c));
+    const main = all0.filter((c) => chatFilter === 'unread' ? c.unread || c.key === state.active?.key
+      : chatFilter === 'groups' ? isGroup(c) : true);
     if (!conversations().length) {
       nodes.push(h('p', { class: 'placeholder' }, "Tu n'as pas encore d'amis. Va dans l'onglet « Amis » pour en chercher."));
     } else if (!main.length) {
-      nodes.push(h('p', { class: 'placeholder' }, archived.length ? 'Toutes tes discussions sont archivées.' : 'Aucune discussion pour le moment.'));
+      nodes.push(h('p', { class: 'placeholder' }, chatFilter === 'unread' ? 'Aucun message non lu 👍'
+        : chatFilter === 'groups' ? 'Tu n\'es dans aucun groupe. Touche ＋ pour en créer un.'
+        : archived.length ? 'Toutes tes discussions sont archivées.' : 'Aucune discussion pour le moment.'));
     }
     main.forEach((c) => nodes.push(chatRow(c)));
   }
   panel.replaceChildren(...nodes);
+  // Pastille sur l'onglet « Discussions » : nombre de discussions avec des messages non lus
+  const unreadChats = all.filter((c) => c.unread && !isMutedConv(c) && !isArchived(c)).length;
+  $('#chatsBadge').textContent = unreadChats > 99 ? '99+' : String(unreadChats);
+  $('#chatsBadge').classList.toggle('hidden', !unreadChats);
   scheduleBadgeSync();
 }
 
