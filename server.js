@@ -2490,9 +2490,10 @@ io.on('connection', (socket) => {
   socket.on('call:signal', ({ to, type, payload } = {}) => {
     // reoffer / reanswer : renégociation pendant l'appel (📹 passer de l'audio à la vidéo sans raccrocher)
     // rec : ⏺️ « j'enregistre l'appel » / « j'ai arrêté » (l'autre est toujours prévenu)
-    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy', 'reoffer', 'reanswer', 'rec'].includes(type)) return;
+    // vpause : 📵 « ma vidéo est en pause, ma connexion est trop faible » (l'appel continue en audio)
+    if (!['offer', 'answer', 'ice', 'end', 'reject', 'busy', 'reoffer', 'reanswer', 'rec', 'vpause'].includes(type)) return;
     if (!areFriends(uid, to)) return;
-    if (type === 'rec') {
+    if (type === 'rec' || type === 'vpause') {
       if (!allowed('signal')) return;
       toUsers(to).emit('call:signal', { from: uid, type, payload: { on: !!payload?.on } });
       return;

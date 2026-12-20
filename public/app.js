@@ -6253,9 +6253,12 @@ function startCallClock() {
   call.clock = setInterval(tick, 1000);
 }
 
+// 📹 Caméra en 720×480 à 24 images/s au plus : net sur un téléphone, et bien plus léger que la HD 1280×720
+// (moins de données à envoyer : la vidéo tient sur une connexion faible et le téléphone chauffe moins)
+const camConstraints = (facingMode) => ({ facingMode, width: { ideal: 720, max: 720 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 30 } });
 async function getMedia() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error(`${call.audio ? 'Le micro' : 'La caméra'} n'est accessible qu'en https ou sur localhost`);
-  call.stream = await navigator.mediaDevices.getUserMedia(call.audio ? { audio: true } : { video: { facingMode: 'user' }, audio: true }); // caméra avant au départ
+  call.stream = await navigator.mediaDevices.getUserMedia(call.audio ? { audio: true } : { video: camConstraints('user'), audio: true }); // caméra avant au départ
   $('#localVideo').srcObject = call.audio ? null : call.stream;
   $('#localVideo').classList.remove('rear');
   $('#toggleMic').classList.remove('off');
@@ -6287,7 +6290,7 @@ async function switchCamera(stream, pcs, videos) {
   const open = (video) => navigator.mediaDevices.getUserMedia({ video, audio: false }).then((s) => s.getVideoTracks()[0]);
   // L'autre caméra : d'abord « arrière / avant » ; sinon (ordinateur, webcams…) la suivante de la liste
   const other = async () => {
-    try { return await open({ facingMode: { exact: want } }); } catch (e) { if (e.name === 'NotReadableError') throw e; }
+    try { return await open(camConstraints({ exact: want })); } catch (e) { if (e.name === 'NotReadableError') throw e; }
     const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
     const next = cams[(cams.findIndex((c) => c.deviceId === oldId) + 1) % cams.length];
     return next && next.deviceId !== oldId ? open({ deviceId: { exact: next.deviceId } }) : null;
@@ -6342,9 +6345,15 @@ function createPeer(cfg) {
     } else $('#callInfo').classList.add('hidden');
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed') endCall(true, failedMsg());
-    if (pc.connectionState === 'connected' && !call.ready) {
+    const s = pc.connectionState;
+    if (call.pc !== pc) return;
+    // 🔄 Connexion perdue PENDANT l'appel (tunnel, changement Wi-Fi ↔ 4G…) : on la rétablit au lieu de raccrocher
+    if ((s === 'failed' || s === 'disconnected') && call.ready) return startReconnect(pc);
+    if (s === 'failed') return endCall(true, failedMsg()); // (jamais connectés : vraiment impossible)
+    if (s === 'connected' && call.reconnect) return reconnected();
+    if (s === 'connected' && !call.ready) {
       call.ready = true;
+      prioritizeAudio(pc); // 🎙 le son passe avant l'image quand la connexion est juste
       refreshCallLayout();
       showSpeakerBtn($('#speakerBtn'));
       $('#recBtn').classList.toggle('hidden', !canRecordCall()); // ⏺️
@@ -6390,7 +6399,7 @@ async function upgradeToVideo() {
   if (!call.pc || !call.ready || call.upgrading || call.stream.getVideoTracks().length) return;
   call.upgrading = true;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    const s = await navigator.mediaDevices.getUserMedia({ video: camConstraints('user') });
     const track = s.getVideoTracks()[0];
     if (!call.pc) { track.stop(); return; } // (raccroché entre-temps)
     call.stream.addTrack(track);
@@ -6534,6 +6543,12 @@ async function onSignal({ from, type, payload }) {
     if (on !== !!call.peerRec) toast(`${on ? '🔴' : '⏹️'} ${friend(from)?.username || 'Ton ami'} ${on ? "enregistre l'appel" : "a arrêté d'enregistrer"}`);
     call.peerRec = on;
     renderRecBadges();
+  } else if (type === 'vpause') { // 📵 Sa connexion est trop faible : son image est en pause, l'appel continue
+    call.peerPaused = !!payload?.on;
+    const name = friend(from)?.username || 'Ton ami';
+    $('#peerPaused').textContent = `📵 Image de ${name} en pause : sa connexion est faible. L'appel continue en audio, l'image reviendra toute seule.`;
+    $('#peerPaused').classList.toggle('hidden', !call.peerPaused);
+    if (!call.peerPaused) toast(`📹 L'image de ${name} reprend`);
   } else if (type === 'ice') {
     if (call.pc?.remoteDescription) await call.pc.addIceCandidate(payload).catch(() => {});
     else call.pendingIce.push(payload);
@@ -6588,11 +6603,14 @@ function endCall(notifyPeer, message, type = 'end') {
   clearTimeout(call.ringTimer);
   clearInterval(call.clock);
   clearInterval(call.qTimer);
+  stopReconnect();
   call.pc?.close();
   call.stream?.getTracks().forEach((t) => t.stop());
   Object.assign(call, { peerId: null, pc: null, stream: null, pendingIce: [], incomingOffer: null, audio: false, clock: null,
-    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false, qPrev: null, qPoor: 0, qWarned: false, vq: null });
+    ready: false, caller: false, makingOffer: false, upgrading: false, autoRec: false, peerRec: false, qPrev: null, qPoor: 0, qWarned: false, vq: null,
+    reconnect: null, peerPaused: false });
   $('#callQuality').classList.add('hidden');
+  $('#peerPaused').classList.add('hidden');
   $('#recBtn').classList.add('hidden');
   renderRecBadges();
   $('#remoteVideo').srcObject = null;
@@ -6645,7 +6663,7 @@ function showCallQuality(level, m) {
   if (!level) return el.classList.add('hidden');
   el.className = 'call-quality q-' + level;
   const light = call.vq?.v && call.vq.v !== 'good' && hasVideoSender(call.pc); // 🔄 image allégée en ce moment
-  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}${light ? ' · 📉 image allégée' : ''}`;
+  el.textContent = `${QUALITY[level].icon} ${QUALITY[level].label}${call.vq?.paused ? ' · 📵 ta vidéo en pause' : light ? ' · 📉 image allégée' : ''}`;
   el.title = m ? qualityDetail(m) : '';
   call.qPoor = level === 'poor' ? (call.qPoor || 0) + 1 : 0;
   const camOn = call.stream?.getVideoTracks().some((t) => t.enabled);
@@ -6654,8 +6672,103 @@ function showCallQuality(level, m) {
     toast('📶 Connexion faible : coupe ta caméra (📷) pour garder un bon son');
   }
 }
+// ---------- 🔄 Reconnexion automatique pendant un appel à deux ----------
+// La connexion lâche (tunnel, Wi-Fi ↔ 4G, réseau saturé) : on cherche un nouveau chemin (« ICE restart »)
+// au lieu de raccrocher. On abandonne seulement après 30 s sans retrouver l'autre.
+const RECONNECT_WAIT = 30000;
+function startReconnect(pc) {
+  if (call.reconnect) {
+    if (pc.connectionState === 'failed') scheduleIceRestart(pc, 0); // (plus d'espoir sur l'ancien chemin)
+    return;
+  }
+  call.reconnect = { since: Date.now() };
+  showReconnecting();
+  // L'appelant relance tout de suite ; l'autre un peu plus tard, si rien n'est arrivé entre-temps
+  scheduleIceRestart(pc, call.caller ? 1500 : 5000);
+  call.reconnect.giveUp = setTimeout(() => {
+    if (call.pc === pc) endCall(true, '📶 Connexion perdue : l\'appel a été coupé. Rappelle quand le réseau revient.');
+  }, RECONNECT_WAIT);
+}
+function scheduleIceRestart(pc, delay) {
+  if (!call.reconnect) return;
+  clearTimeout(call.reconnect.timer);
+  call.reconnect.timer = setTimeout(() => {
+    if (call.pc !== pc || !call.reconnect || pc.connectionState === 'connected') return;
+    try { pc.restartIce(); } catch { /* ancien navigateur */ }
+    call.reconnect.tries = (call.reconnect.tries || 0) + 1;
+    scheduleIceRestart(pc, 6000); // et on réessaie tant qu'on n'a pas retrouvé l'autre
+  }, delay);
+}
+function reconnected() {
+  clearTimeout(call.reconnect.timer);
+  clearTimeout(call.reconnect.giveUp);
+  call.reconnect = null;
+  call.qPrev = null;
+  toast('✅ Reconnecté : l\'appel continue');
+  updateCallQuality();
+}
+function stopReconnect() {
+  if (!call.reconnect) return;
+  clearTimeout(call.reconnect.timer);
+  clearTimeout(call.reconnect.giveUp);
+  call.reconnect = null;
+}
+function showReconnecting() {
+  const el = $('#callQuality');
+  el.className = 'call-quality q-reconnect';
+  el.textContent = '🔄 Reconnexion…';
+  el.title = 'La connexion a lâché : Baro cherche un autre chemin, sans raccrocher';
+}
+
+// 🎙 Le son d'abord : quand la connexion est juste, le navigateur sert le micro avant la caméra
+async function prioritizeAudio(pc) {
+  for (const s of pc?.getSenders() || []) {
+    if (s.track?.kind !== 'audio') continue;
+    const p = s.getParameters();
+    if (!p.encodings?.length) p.encodings = [{}];
+    Object.assign(p.encodings[0], { priority: 'high', networkPriority: 'high' });
+    await s.setParameters(p).catch(() => { /* pas pris en charge : sans importance */ });
+  }
+}
+
+// ---------- 📵 Vidéo en pause quand la connexion est trop faible (l'appel continue en audio) ----------
+// Image déjà au plus léger et connexion toujours faible pendant 6 s : on arrête d'envoyer l'image (le son
+// passe alors sans coupure). Elle reprend toute seule quand la connexion va mieux ; si ça rechute,
+// on attend plus longtemps avant de réessayer (10 s, puis 20 s, 40 s…).
+const VPAUSE_AFTER = 3; // mesures « faible » de suite (toutes les 2 s), image déjà au plus léger
+async function autoPauseVideo(level) {
+  const st = call.vq;
+  if (!level || !st || !call.pc) return;
+  if (!st.paused) {
+    const sender = call.pc.getSenders().find((s) => s.track?.kind === 'video');
+    if (!sender || !sender.track.enabled) { st.badRun = 0; return; } // pas d'image envoyée (ou caméra coupée par moi)
+    st.badRun = level === 'poor' && st.v === 'poor' ? (st.badRun || 0) + 1 : 0;
+    if (st.badRun < VPAUSE_AFTER) return;
+    st.badRun = 0;
+    st.okRun = 0;
+    st.paused = sender;
+    await sender.replaceTrack(null).catch(() => {});
+    signal('vpause', { on: true });
+    toast('📵 Connexion trop faible : ta vidéo est en pause, l\'appel continue en audio');
+  } else {
+    st.okRun = level !== 'poor' ? (st.okRun || 0) + 1 : 0;
+    st.resumeAfter ||= 5; // 10 s de connexion correcte
+    if (st.okRun < st.resumeAfter) return;
+    const sender = st.paused;
+    st.paused = null;
+    st.okRun = 0;
+    st.resumeAfter = Math.min(st.resumeAfter * 2, 40); // (si ça rechute : on attendra plus longtemps)
+    const track = call.stream?.getVideoTracks()[0];
+    if (track && track.readyState === 'live') await sender.replaceTrack(track).catch(() => {});
+    st.v = 'poor'; // on reprend au plus léger, puis ça remonte si la connexion tient
+    await applyVideoLevel(call.pc, 'poor');
+    signal('vpause', { on: false });
+    toast('📹 Connexion meilleure : ta vidéo reprend');
+  }
+}
+
 async function updateCallQuality() {
-  if (!call.pc || !call.ready) return;
+  if (!call.pc || !call.ready || call.reconnect) return;
   try {
     const m = await measureQuality(call.pc, call.qPrev);
     call.qPrev = m;
@@ -6674,6 +6787,8 @@ async function onCallQuality(level, m) {
       : changed === 'poor' ? '📉 Connexion faible : image très allégée pour éviter les coupures'
         : '📉 Image allégée pour éviter les coupures');
   }
+  await autoPauseVideo(level); // 📵
+  if (!call.pc || call.reconnect) return;
   showCallQuality(level, m);
 }
 
@@ -7230,7 +7345,7 @@ async function joinGroupCall(groupId, audio = false) {
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(`${gc.audio ? 'Le micro' : 'La caméra'} n'est accessible qu'en https ou sur localhost`);
     [gc.ice, gc.stream] = await Promise.all([iceConfig(),
-      navigator.mediaDevices.getUserMedia(gc.audio ? { audio: true } : { video: { facingMode: 'user' }, audio: true })]);
+      navigator.mediaDevices.getUserMedia(gc.audio ? { audio: true } : { video: camConstraints('user'), audio: true })]);
   } catch (e) {
     gc.groupId = null;
     return toast(e.name === 'NotAllowedError' ? (gc.audio ? 'Accès au micro refusé' : 'Accès à la caméra refusé') : e.message);
@@ -7306,6 +7421,7 @@ function groupPeer(id) {
   pc.ontrack = (e) => addTile(id, e.streams[0]);
   pc.onconnectionstatechange = () => {
     const s = pc.connectionState;
+    if (s === 'connected') prioritizeAudio(pc); // 🎙 le son passe avant l'image
     setTileState(id, s === 'failed' ? (lastIce.turn ? 'Connexion impossible' : 'Connexion impossible (serveur TURN nécessaire)') :s === 'disconnected' ? 'Connexion instable…' : s === 'connected' ? '' : null);
   };
   addTile(id, null); // vignette « Connexion… » en attendant la vidéo

@@ -168,6 +168,38 @@ const settings = (id) => `(() => { $('#settingsBtn').click(); document.querySele
   await assert(await bl.ev(`$('#toast').textContent.includes('📈 Connexion meilleure') && !$('#callQuality').textContent.includes('allégée')`), '« 📈 Connexion meilleure : image de nouveau en bonne qualité »');
   await assert(await waitFor(bo, `$('#remoteVideo').videoWidth >= ${w0}`, 15000), `omar retrouve la grande image (${await bo.ev(`$('#remoteVideo').videoWidth`)} pixels)`);
   await assert(await bl.ev(`call.pc.connectionState === 'connected' && $('#remoteVideo').srcObject.getAudioTracks().length === 1`), 'le son continue (même appel, pas de coupure)');
+
+  // 🎙 Le son passe avant l'image ; 📹 caméra allégée (640×480 au plus)
+  await assert(await bl.ev(`call.pc.getSenders().find((s) => s.track?.kind === 'audio').getParameters().encodings[0]?.networkPriority === 'high'`), '🎙 le son est prioritaire sur l\'image');
+  const cam = JSON.parse(await bl.ev(`JSON.stringify(call.stream.getVideoTracks()[0].getSettings())`));
+  await assert(cam.width <= 720 && cam.height <= 480 && cam.width >= 640, `📹 caméra en ${cam.width}×${cam.height} (720×480 au plus : pas de HD qui sature une petite connexion)`);
+
+  // 📵 Connexion trop faible longtemps : la vidéo se met en pause, l'appel continue en audio
+  await bl.ev(`(async () => { for (let i = 0; i < 3; i++) await onCallQuality('poor', ${fake}); return 0; })()`);
+  await assert(await bl.ev(`!call.vq.paused && !!call.pc.getSenders().find((s) => s.track?.kind === 'video')`), 'faible depuis peu : l\'image est seulement allégée (pas encore en pause)');
+  await bl.ev(`(async () => { await onCallQuality('poor', ${fake}); return 0; })()`);
+  await assert(await bl.ev(`!!call.vq.paused && !call.pc.getSenders().some((s) => s.track?.kind === 'video') && $('#toast').textContent.includes('ta vidéo est en pause')`), '📵 toujours faible au plus léger : lena arrête d\'envoyer son image (« ta vidéo est en pause, l\'appel continue en audio »)');
+  await assert(await bl.ev(`$('#callQuality').textContent.includes('📵 ta vidéo en pause')`), 'la pastille le dit aussi');
+  await assert(await waitFor(bo, `!$('#peerPaused').classList.contains('hidden') && $('#peerPaused').textContent.includes('Image de lena en pause')`), 'omar voit « 📵 Image de lena en pause : sa connexion est faible. L\'appel continue en audio »');
+  await shot(bo, 'cmore-video-pause.png');
+  await assert(await bl.ev(`call.pc.connectionState === 'connected'`), 'l\'appel continue');
+  await bl.ev(`(async () => { for (let i = 0; i < 4; i++) await onCallQuality('fair', { rtt: 0.5, loss: 0.05 }); return 0; })()`);
+  await assert(await bl.ev(`!!call.vq.paused`), 'la connexion s\'améliore à peine : on attend encore (pas de va-et-vient)');
+  await bl.ev(`(async () => { await onCallQuality('fair', { rtt: 0.5, loss: 0.05 }); return 0; })()`);
+  await assert(await bl.ev(`!call.vq.paused && call.pc.getSenders().find((s) => s.track?.kind === 'video')?.getParameters().encodings[0].maxBitrate === 150000 && $('#toast').textContent.includes('ta vidéo reprend')`), '10 s correctes : la vidéo reprend toute seule, au plus léger (150 kbit/s)');
+  await assert(await waitFor(bo, `$('#peerPaused').classList.contains('hidden') && $('#toast').textContent.includes("L'image de lena reprend")`), 'omar : « 📹 L\'image de lena reprend »');
+  await assert(await bl.ev(`call.vq.resumeAfter === 10`), 'si ça rechute, on attendra plus longtemps avant de réessayer (20 s)');
+
+  // 🔄 La connexion lâche pendant l'appel : Baro la rétablit au lieu de raccrocher
+  // (on fait croire à Baro que la connexion a lâché : un vrai décrochage réseau ne se simule pas ici)
+  await bl.ev(`Object.defineProperty(call.pc, 'connectionState', { get: () => 'disconnected', configurable: true }); call.caller = true; call.pc.onconnectionstatechange(); 0`);
+  await assert(await bl.ev(`$('#callQuality').textContent === '🔄 Reconnexion…' && !${overlayClosed} && !!call.pc`), '🔄 connexion perdue : « Reconnexion… », l\'appel n\'est pas raccroché');
+  await assert(await waitFor(bl, `call.reconnect?.tries >= 1`, 5000), 'Baro cherche un nouveau chemin (ICE restart)');
+  await bl.ev(`delete call.pc.connectionState; 0`);
+  await assert(await waitFor(bl, `call.pc.signalingState === 'stable' && call.pc.connectionState === 'connected'`, 10000), 'renégocié avec omar : toujours connectés');
+  await bl.ev(`call.pc.onconnectionstatechange(); 0`);
+  await assert(await waitFor(bl, `!call.reconnect && $('#toast').textContent.includes('Reconnecté')`), '« ✅ Reconnecté : l\'appel continue »');
+  await assert(await waitFor(bo, `$('#remoteVideo').videoWidth > 0`, 10000) && await bo.ev(`!!call.pc && call.pc.connectionState === 'connected'`), 'omar voit toujours lena : même appel');
   await shot(bl, 'cmore-video-deux-cotes.png');
   await bl.ev(`$('#hangupBtn').click(); 0`);
   await waitFor(bo, overlayClosed);
