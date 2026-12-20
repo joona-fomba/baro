@@ -169,6 +169,8 @@ input, textarea { font: inherit; color: inherit; }
 .sidebar { position: relative; }
 .sidebar > .side-head { height: 64px; background: var(--panel); padding: 0 8px 0 18px; }
 .app-title { font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--text); }
+/* Nom « Baro » en gras-italique (en-tête, page de connexion, écran d'accueil) */
+.app-title, .auth-card h1, #chatEmpty h2 { font-weight: 800; font-style: italic; padding-right: .08em; }
 .side-head .me .name, .side-head .me-about { display: none; } /* (nom et phrase : dans le menu ⋮ et en touchant la photo) */
 .side-head .me-busy { max-width: 120px; }
 .search-pill { display: flex; align-items: center; gap: 12px; margin: 2px 14px 8px; padding: 11px 18px; border-radius: 24px; background: var(--bg); color: var(--muted); font-size: 16px; text-align: left; flex: none; }
