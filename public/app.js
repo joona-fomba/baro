@@ -1094,11 +1094,19 @@ function speakMessage(m) {
 // 🎙️ Aide à écouter (pour qui lit difficilement) : écran de connexion, écran principal, Paramètres.
 // Voix de synthèse du téléphone. Pas de voix bambara ou wolof : la voix française lit le texte,
 // avec l'orthographe adaptée pour qu'elle prononce mieux (ɛ → è, u → ou, c → tch…).
+// (le texte français sert de clé de traduction : helpText(écran, dictionnaire) → texte dans cette langue)
 const HELP = {
   auth: () => _t("Bienvenue sur Baro ! Si tu es nouveau, touche « Inscription ». Écris un pseudo, c'est ton nom dans Baro, puis un mot de passe secret. Si une petite case apparaît, coche-la. Puis touche le grand bouton en bas. Si tu as déjà un compte, écris ton pseudo et ton mot de passe, puis touche « Se connecter »."),
   home: () => _t("Voici Baro. En bas, il y a quatre onglets. Discussions : tes messages. Appels : tes appels. Statuts : les photos et vidéos de tes amis. Amis : pour chercher et ajouter des amis. Le bouton rond avec le signe plus sert à commencer une discussion. Le bouton avec trois points, en haut, ouvre le menu et les paramètres."),
   settings: () => _t("Ici, tu règles Baro. Langue : choisir la langue de Baro. Taille du texte : écrire plus gros. Notifications : être prévenu des nouveaux messages. Se déconnecter : quitter ton compte sur ce téléphone."),
 };
+const HELP_SCREENS = [['auth', '🔑 Écran de connexion'], ['home', '🏠 Écran principal'], ['settings', '⚙️ Paramètres']];
+// Texte d'aide dans une autre langue que celle de Baro (pour l'enregistrer) : on lit son dictionnaire
+function helpTextIn(which, dict) {
+  if (!dict) return HELP[which]();
+  const saved = I18N;
+  try { I18N = dict; return HELP[which](); } finally { I18N = saved; }
+}
 function speakable(s, lang) {
   s = s.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/[«»“”]/g, '');
   if (lang !== 'bm' && lang !== 'wo') return s;
@@ -1110,9 +1118,30 @@ function speakable(s, lang) {
     .replace(/([aeiouéèy])s(?=[aeiouéèy])/gi, '$1ss');
 }
 let helpSpeaking = null;
+// 🎤 Vraies voix enregistrées par la modération (« langue:écran » → fichier son) : prioritaires sur la synthèse
+let helpVoices = {};
+const loadHelpVoices = () => fetch('/api/help-voices').then((r) => (r.ok ? r.json() : {})).then((v) => { helpVoices = v && typeof v === 'object' ? v : {}; }).catch(() => {});
+loadHelpVoices();
+let helpAudio = null;
+function stopHelpAudio() {
+  if (helpAudio) { helpAudio.pause(); helpAudio = null; }
+}
 function speakHelp(which) {
+  const recorded = helpVoices[BARO_LANG + ':' + which];
+  const wasPlaying = helpSpeaking === which && (helpAudio || (canSpeak() && (speechSynthesis.speaking || speechSynthesis.pending)));
+  stopHelpAudio();
+  if (canSpeak()) speechSynthesis.cancel();
+  helpSpeaking = null;
+  if (wasPlaying) return; // 2e appui : stop
+  if (recorded) {
+    stopSpeaking();
+    helpAudio = new Audio(recorded);
+    helpAudio.onended = helpAudio.onerror = () => { helpAudio = null; if (helpSpeaking === which) helpSpeaking = null; };
+    helpSpeaking = which;
+    helpAudio.play().catch(() => { helpAudio = null; helpSpeaking = null; toast(_t("Impossible de lire l'enregistrement")); });
+    return;
+  }
   if (!canSpeak()) return toast(_t('La lecture à voix haute ne marche pas sur cet appareil'));
-  if (helpSpeaking === which && (speechSynthesis.speaking || speechSynthesis.pending)) { helpSpeaking = null; return speechSynthesis.cancel(); }
   stopSpeaking();
   const voices = speechSynthesis.getVoices();
   const want = SPEECH_LANG.slice(0, 2).toLowerCase();
@@ -1126,6 +1155,119 @@ function speakHelp(which) {
   u.onend = u.onerror = () => { if (helpSpeaking === which) helpSpeaking = null; };
   helpSpeaking = which;
   speechSynthesis.speak(u);
+}
+// 🎤 Enregistrer les voix de l'aide (modération) : pour chaque langue et chaque écran, on lit le texte au micro
+const helpDicts = {};
+async function helpDict(lang) {
+  if (lang === 'fr') return {};
+  if (lang === BARO_LANG) return I18N;
+  if (!helpDicts[lang]) {
+    const js = await (await fetch(`/i18n/${lang}.js`)).text();
+    helpDicts[lang] = JSON.parse(js.slice(js.indexOf('{'), js.lastIndexOf('}') + 1));
+  }
+  return helpDicts[lang];
+}
+let hv = { lang: BARO_LANG === 'fr' ? 'bm' : BARO_LANG, rec: null, busy: null };
+function stopHelpVoiceRec(keep) {
+  const r = hv.rec;
+  if (!r) return Promise.resolve(null);
+  hv.rec = null;
+  clearInterval(r.timer);
+  return new Promise((resolve) => {
+    r.recorder.onstop = () => {
+      r.stream.getTracks().forEach((t) => t.stop());
+      resolve(keep ? { blob: new Blob(r.chunks, { type: r.recorder.mimeType || 'audio/webm' }), d: (Date.now() - r.start) / 1000, screen: r.screen, lang: r.lang } : null);
+    };
+    try { r.recorder.stop(); } catch { r.recorder.onstop(); }
+  });
+}
+async function startHelpVoiceRec(screen) {
+  if (hv.rec || hv.busy) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast(_t("Ton navigateur ne permet pas d'enregistrer"));
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    return toast(e.name === 'NotAllowedError' ? _t('Autorise le micro pour Baro afin de pouvoir enregistrer') : _t('Micro introuvable ou déjà utilisé'));
+  }
+  if (modalRender !== renderHelpVoices) return stream.getTracks().forEach((t) => t.stop());
+  stopHelpAudio();
+  const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  const recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 48000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  hv.rec = { recorder, stream, chunks, start: Date.now(), screen, lang: hv.lang };
+  recorder.start(1000);
+  hv.rec.timer = setInterval(() => {
+    if (modalRender !== renderHelpVoices) return stopHelpVoiceRec(false); // fenêtre fermée : on coupe le micro
+    const el = $('#hvTime');
+    const s = hv.rec ? (Date.now() - hv.rec.start) / 1000 : 0;
+    if (el) el.textContent = fmtDuration(s);
+    if (s >= 180) finishHelpVoiceRec(); // 3 minutes au plus
+  }, 250);
+  renderHelpVoices();
+}
+async function finishHelpVoiceRec() {
+  const a = await stopHelpVoiceRec(true);
+  if (!a) return;
+  if (a.d < 1 || !a.blob.size) { renderHelpVoices(); return toast(_t('Trop court : touche 🎤, parle, puis touche ⏹ Terminer')); }
+  const mime = audioMime(a.blob);
+  if (!mime) { renderHelpVoices(); return toast(_t("Format d'enregistrement non pris en charge par ce navigateur")); }
+  hv.busy = a.screen;
+  renderHelpVoices();
+  try {
+    const data = await blobToDataUrl(a.blob);
+    const { url } = await emit('help:voice:set', { lang: a.lang, screen: a.screen, audio: 'data:' + mime + data.slice(data.indexOf(';base64,')) }, 60000);
+    helpVoices[a.lang + ':' + a.screen] = url;
+    toast(_t('✅ Voix enregistrée : tout le monde l\'entend maintenant en touchant 🔊'));
+  } catch (e) {
+    toast(e.message);
+  }
+  hv.busy = null;
+  if (modalRender === renderHelpVoices) renderHelpVoices();
+}
+function openHelpVoices() {
+  modalRender = renderHelpVoices;
+  loadHelpVoices().then(() => modalRender === renderHelpVoices && renderHelpVoices());
+  renderHelpVoices();
+}
+async function renderHelpVoices() {
+  const lang = hv.lang;
+  let dict;
+  try { dict = await helpDict(lang); } catch { dict = {}; }
+  if (modalRender !== renderHelpVoices || lang !== hv.lang) return;
+  const langs = h('div', { class: 'hv-langs', role: 'radiogroup', 'aria-label': _t('Langue') },
+    ...BARO_LANGS.map(([code, name]) => h('button', {
+      type: 'button', id: 'hvLang-' + code, class: 'small-btn' + (code === lang ? '' : ' ghost'), role: 'radio', 'aria-checked': String(code === lang), lang: code,
+      disabled: !!hv.rec || !!hv.busy,
+      onclick: () => { hv.lang = code; renderHelpVoices(); },
+    }, name + (HELP_SCREENS.every(([s]) => helpVoices[code + ':' + s]) ? ' ✅' : ''))));
+  const cards = HELP_SCREENS.map(([screen, label]) => {
+    const key = lang + ':' + screen;
+    const url = helpVoices[key];
+    const recording = hv.rec?.screen === screen;
+    return h('div', { class: 'hv-card', id: 'hv-' + screen },
+      h('div', { class: 'hv-head' }, h('b', {}, _t(label)), h('span', { class: 'muted' }, url ? _t('✅ Enregistrée') : _t('Pas encore : voix de synthèse'))),
+      h('p', { class: 'hv-text', lang, dir: lang === 'ar' ? 'rtl' : 'ltr' }, helpTextIn(screen, dict)),
+      h('div', { class: 'btns' },
+        recording
+          ? [h('button', { type: 'button', class: 'small-btn danger', id: 'hvStop', onclick: finishHelpVoiceRec }, _t('⏹ Terminer')), h('span', { id: 'hvTime', class: 'muted' }, '0:00')]
+          : hv.busy === screen ? h('span', { class: 'muted' }, _t('Envoi…'))
+            : h('button', { type: 'button', class: 'small-btn', id: 'hvRec-' + screen, disabled: !!hv.rec || !!hv.busy, onclick: () => startHelpVoiceRec(screen) }, url ? _t('🎤 Recommencer') : _t('🎤 Enregistrer')),
+        url && !recording ? h('button', { type: 'button', class: 'small-btn ghost', onclick: () => { stopHelpAudio(); helpAudio = new Audio(url); helpAudio.play().catch(() => toast(_t("Impossible de lire l'enregistrement"))); } }, _t('▶️ Écouter')) : null,
+        url && !recording ? h('button', {
+          type: 'button', class: 'small-btn ghost', id: 'hvDel-' + screen, disabled: !!hv.busy,
+          onclick: async () => {
+            if (!confirm(_t('Supprimer cet enregistrement ? La voix de synthèse sera utilisée à la place.'))) return;
+            try { await emit('help:voice:delete', { lang, screen }); delete helpVoices[key]; } catch (e) { toast(e.message); }
+            if (modalRender === renderHelpVoices) renderHelpVoices();
+          },
+        }, '🗑️') : null));
+  });
+  showModal(_t("🎤 Voix de l'aide"), [
+    h('p', { class: 'muted', style: 'font-size:13px' }, _t("Choisis une langue, touche 🎤 et lis le texte à voix haute, calmement. Quand une voix est enregistrée, le bouton 🔊 la fait entendre à tout le monde à la place de la voix de synthèse.")),
+    langs, ...cards,
+  ]);
 }
 const helpBtn = (which, id) => h('button', { type: 'button', id, class: 'help-btn', 'aria-label': _t("🔊 Écouter l'aide"), onclick: () => speakHelp(which) }, _t("🔊 Écouter l'aide"));
 
@@ -1973,7 +2115,9 @@ async function renderModeration() {
   }
   if (modalRender !== renderModeration) return; // fenêtre fermée entre-temps
   const when = (t) => new Date(t).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const body = [h('h3', {}, _tr`Signalements en attente (${d.reports.length})`)];
+  const body = [
+    h('button', { type: 'button', class: 'help-btn', id: 'helpVoicesBtn', onclick: openHelpVoices }, _t("🎤 Voix de l'aide (bambara, wolof…)")),
+    h('h3', {}, _tr`Signalements en attente (${d.reports.length})`)];
   if (!d.reports.length) body.push(h('p', { class: 'placeholder' }, _t('Aucun signalement en attente. 🎉')));
   d.reports.forEach((r) => body.push(h('div', { class: 'report' },
     h('div', { class: 'who' }, avatar(r.user, 36), h('div', {},

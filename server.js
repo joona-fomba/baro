@@ -47,7 +47,7 @@ const STATUS_REACTIONS = ['❤️', '😂', '😮', '😢', '👏', '🔥']; // 
 
 // ---------- Stockage ----------
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-let db = { users: [], sessions: {}, friendships: [], messages: [], statuses: [], groups: [], blocks: [], reports: [], pushSubs: [], devices: [], declines: [], scheduled: [], calls: [] };
+let db = { users: [], sessions: {}, friendships: [], messages: [], statuses: [], groups: [], blocks: [], reports: [], pushSubs: [], devices: [], declines: [], scheduled: [], calls: [], helpVoices: {} };
 if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 
 // Migration : anciens groupes à administrateur unique -> liste d'administrateurs + créateur
@@ -441,6 +441,7 @@ function purgeOldFiles() {
     db.groups.forEach((g) => keep(g.photo));
     db.statuses.forEach((s) => statusFiles(s).forEach(keep));
     db.scheduled.forEach((s) => keep(s.image)); // photo d'un message programmé, en attente d'envoi
+    Object.values(db.helpVoices || {}).forEach(keep); // 🎤 voix de l'aide enregistrées par la modération
     let files = [];
     try { files = fs.readdirSync(UPLOAD_DIR); } catch {}
     for (const f of files) {
@@ -736,6 +737,13 @@ const ASSETLINKS_FILE = path.join(__dirname, 'assetlinks.json');
 app.get('/.well-known/assetlinks.json', (req, res) => {
   if (!fs.existsSync(ASSETLINKS_FILE)) return res.status(404).json([]);
   res.type('application/json').send(fs.readFileSync(ASSETLINKS_FILE));
+});
+
+// 🎤 Voix de l'aide (« langue:écran » → fichier son), enregistrées par la modération ; publique (écran de connexion)
+const HELP_LANGS = ['fr', 'en', 'ar', 'bm', 'wo'];
+const HELP_SCREENS = ['auth', 'home', 'settings'];
+app.get('/api/help-voices', (req, res) => {
+  res.set('Cache-Control', 'no-cache').json(db.helpVoices || {});
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -2256,6 +2264,30 @@ io.on('connection', (socket) => {
   const requireModerator = () => {
     if (!isModerator(userById(uid))) throw new Error('Réservé à la modération');
   };
+  // 🎤 Voix de l'aide : un modérateur enregistre le texte d'aide d'un écran, dans une langue
+  const helpKey = (lang, screen) => {
+    if (!HELP_LANGS.includes(lang) || !HELP_SCREENS.includes(screen)) throw new Error('Choix invalide');
+    return lang + ':' + screen;
+  };
+  on('help:voice:set', ({ lang, screen, audio }) => {
+    requireModerator();
+    const key = helpKey(lang, screen);
+    const url = saveAudio(audio);
+    db.helpVoices ||= {};
+    removeUpload(db.helpVoices[key]);
+    db.helpVoices[key] = url;
+    save();
+    return { url };
+  });
+  on('help:voice:delete', ({ lang, screen }) => {
+    requireModerator();
+    const key = helpKey(lang, screen);
+    db.helpVoices ||= {};
+    removeUpload(db.helpVoices[key]);
+    delete db.helpVoices[key];
+    save();
+    return {};
+  });
   const someone = (id) => publicUser(userById(id) || { id, username: id === 'system' ? 'Anti-spam (automatique)' : 'Compte supprimé' });
 
   on('mod:list', () => {
