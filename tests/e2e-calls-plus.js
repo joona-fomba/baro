@@ -224,7 +224,7 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   await bl.ev(`openUserSheet(friend('${b.user.id}')); 0`);
   await assert(await waitFor(bl, `[...document.querySelectorAll('#modal .sheet-action')].some((x) => x.textContent === "🖼️ Fond d'écran")`), '« 🖼️ Fond d\'écran » dans les options de la discussion');
   await bl.ev(`[...document.querySelectorAll('#modal .sheet-action')].find((x) => x.textContent === "🖼️ Fond d'écran").click(); 0`);
-  await assert(await waitFor(bl, `document.querySelectorAll('.wall-swatch').length === 9`), 'choix : par défaut + 8 fonds, ou une photo');
+  await assert(await waitFor(bl, `document.querySelectorAll('.wall-swatch').length === 13`), 'choix : par défaut + 8 couleurs + 4 motifs dessinés, ou une photo');
   await shot(bl, 'cplus-fond-choix.png');
   await bl.ev(`document.querySelector('.wall-swatch[data-wall="nuit"]').click(); 0`);
   await assert(await waitFor(bl, `$('#messages').style.background.includes('rgb(23, 34, 45)')`), 'fond « Nuit » appliqué à la discussion avec omar');
@@ -275,6 +275,38 @@ const rowsText = `[...document.querySelectorAll('#tab-calls .call-row')].map((r)
   await bl.ev(`[...document.querySelectorAll('#modal .sheet-action')].find((x) => x.textContent === "🖼️ Fond d'écran").click(); 0`);
   await assert(await waitFor(bl, `!!$('#wallAll') && $('#modal').textContent.includes('omar')`), 'il ouvre le fond de cette discussion');
   await bl.ev(`closeModal(); 0`);
+  // 🖼️ motifs dessinés
+  const bg = `$('#messages').style.background`;
+  await bl.ev(`openChat('u:${b.user.id}'); 0`);
+  await waitFor(bl, `state.active?.key === 'u:${b.user.id}' && ${bg}.includes('rgb(212, 229, 247)')`);
+  await bl.ev(`openWallpaper(friend('${b.user.id}')); 0`);
+  await assert(await waitFor(bl, `['etoiles', 'feuilles', 'bulles', 'coeurs'].every((x) => document.querySelector('.wall-swatch[data-wall="' + x + '"]')?.style.background.includes('data:image/svg+xml'))`), '4 motifs dessinés (étoiles, feuilles, bulles, cœurs)');
+  await shot(bl, 'cplus-fond-motifs.png');
+  await bl.ev(`document.querySelector('.wall-swatch[data-wall="etoiles"]').click(); 0`);
+  await assert(await waitFor(bl, `${bg}.includes('data:image/svg+xml') && ${bg}.includes('rgb(27, 42, 74)')`), 'motif « Étoiles » appliqué à la discussion');
+  await sleep(300);
+  await shot(bl, 'cplus-fond-etoiles.png');
+  // 🎚️ luminosité
+  await bl.ev(`openWallpaper(friend('${b.user.id}')); 0`);
+  await assert(await waitFor(bl, `$('#wallLight')?.value === '0' && !!document.querySelector('.wall-preview .bubble')`), 'curseur 🎚️ Luminosité du fond, avec un aperçu');
+  await bl.ev(`(() => { const r = $('#wallLight'); r.value = '-30'; r.dispatchEvent(new Event('input')); return 0; })()`);
+  await assert(await waitFor(bl, `${bg}.includes('rgba(0, 0, 0, 0.3)') && $('.wall-preview').style.background.includes('rgba(0, 0, 0, 0.3)') && localStorage.getItem('wallLight') === '-30'`), 'plus sombre : voile noir sur la discussion et l\'aperçu');
+  await bl.ev(`(() => { const r = $('#wallLight'); r.value = '40'; r.dispatchEvent(new Event('input')); return 0; })()`);
+  await assert(await waitFor(bl, `${bg}.includes('rgba(255, 255, 255, 0.36)')`), 'plus clair : voile blanc');
+  await shot(bl, 'cplus-fond-luminosite.png');
+  await bl.ev(`(() => { const r = $('#wallLight'); r.value = '0'; r.dispatchEvent(new Event('input')); closeModal(); return 0; })()`);
+  await assert(await waitFor(bl, `!localStorage.getItem('wallLight') && !${bg}.includes('rgba(')`), 'curseur au milieu : fond normal');
+  // 🌗 mode sombre : fond clair assombri, fond déjà sombre inchangé
+  await bl.ev(`idbSet(wallKey('u:${b.user.id}'), { preset: 'menthe' }).then(() => applyWallpaper('u:${b.user.id}')).then(() => 0)`);
+  await assert(await waitFor(bl, `${bg}.includes('rgb(213, 239, 227)') && !${bg}.includes('rgba(')`), 'en clair : « Menthe » sans voile');
+  await bl.ev(`setTheme('dark'); 0`);
+  await assert(await waitFor(bl, `${bg}.includes('rgba(0, 0, 0, 0.45)') && ${bg}.includes('rgb(213, 239, 227)')`), '🌗 en mode sombre : le fond clair est assombri tout seul');
+  await sleep(300);
+  await shot(bl, 'cplus-fond-sombre.png');
+  await bl.ev(`idbSet(wallKey('u:${b.user.id}'), { preset: 'etoiles' }).then(() => applyWallpaper('u:${b.user.id}')).then(() => 0)`);
+  await assert(await waitFor(bl, `${bg}.includes('rgb(27, 42, 74)') && !${bg}.includes('rgba(0, 0, 0')`), 'un fond déjà sombre (« Étoiles ») n\'est pas assombri davantage');
+  await bl.ev(`idbSet(wallKey('u:${b.user.id}'), { preset: 'menthe' }).then(() => setTheme('light')).then(() => 0)`);
+  await assert(await waitFor(bl, `${bg}.includes('rgb(213, 239, 227)') && !${bg}.includes('rgba(')`), 'retour en clair : plus de voile');
 
   console.log('\nTOUT PASSE (appels audio, historique, rappeler, fond d\'écran)');
   await cleanup();

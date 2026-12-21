@@ -1034,6 +1034,61 @@ function setTextSize(size) {
   try { size === 'normal' ? localStorage.removeItem('textSize') : localStorage.setItem('textSize', size); } catch { /* stockage indisponible */ }
   window.applyTheme?.();
 }
+// 🔍 Zoom avec deux doigts dans une discussion : écarter les doigts = texte plus grand, pincer = plus petit
+// (on passe d'une taille à la suivante : Petit, Normal, Grand, Très grand ; gardé comme le réglage)
+let pinch = null;
+const touchGap = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+$('#messages').addEventListener('touchstart', (e) => { if (e.touches.length === 2) pinch = { d: touchGap(e.touches) }; }, { passive: true });
+$('#messages').addEventListener('touchmove', (e) => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault(); // (pas le zoom de toute la page)
+  const ratio = touchGap(e.touches) / pinch.d;
+  if (ratio < 1.25 && ratio > 0.8) return;
+  pinch.d = touchGap(e.touches); // pour aller encore plus loin, il faut continuer d'écarter
+  const i = TEXT_SIZES.findIndex(([v]) => v === getTextSize());
+  const j = Math.max(0, Math.min(TEXT_SIZES.length - 1, i + (ratio > 1 ? 1 : -1)));
+  if (j === i) return toast(ratio > 1 ? '🔤 Le texte est déjà au plus grand' : '🔤 Le texte est déjà au plus petit');
+  setTextSize(TEXT_SIZES[j][0]);
+  toast('🔤 Taille du texte : ' + TEXT_SIZES[j][1].toLowerCase());
+}, { passive: false });
+const endPinch = (e) => { if (e.touches.length < 2) pinch = null; };
+$('#messages').addEventListener('touchend', endPinch);
+$('#messages').addEventListener('touchcancel', endPinch);
+
+// 🗣️ Lire un message à voix haute (voix du téléphone, en français ; Baro n'envoie rien sur Internet pour ça)
+const canSpeak = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+function readAloudBtn() {
+  try { return localStorage.getItem('readAloud') === '1'; } catch { return false; }
+}
+function setReadAloudBtn(on) {
+  try { on ? localStorage.setItem('readAloud', '1') : localStorage.removeItem('readAloud'); } catch { /* stockage indisponible */ }
+  if (state.active) renderMessages(false);
+}
+let speakingId = null;
+function stopSpeaking() {
+  speakingId = null;
+  if (canSpeak()) speechSynthesis.cancel();
+}
+function speakMessage(m) {
+  const c = state.active;
+  const text = plain(m).text;
+  if (!c || !text) return;
+  if (!canSpeak()) return toast('La lecture à voix haute ne marche pas sur cet appareil');
+  if (speakingId === m.id && (speechSynthesis.speaking || speechSynthesis.pending)) return stopSpeaking(); // 2e appui : stop
+  speechSynthesis.cancel();
+  const who = m.from === state.me.id ? 'Tu as écrit' : `${isGroup(c) ? memberName(c, m.from) : convName(c)} a écrit`;
+  const u = new SpeechSynthesisUtterance(`${who} : ${text}`);
+  u.lang = 'fr-FR';
+  u.rate = 0.95;
+  // Une voix française installée sur l'appareil (pas une voix « en ligne » : le message chiffré ne doit pas partir sur Internet)
+  const fr = speechSynthesis.getVoices().find((v) => /^fr/i.test(v.lang) && v.localService);
+  if (fr) u.voice = fr;
+  u.onend = u.onerror = () => { if (speakingId === m.id) speakingId = null; };
+  speakingId = m.id;
+  speechSynthesis.speak(u);
+  toast('🔊 Lecture… (appuie encore sur 🔊 pour arrêter)');
+}
+
 function openTextSize() {
   modalRender = () => {
     const cur = getTextSize();
@@ -1047,7 +1102,11 @@ function openTextSize() {
       h('div', { class: 'ts-preview' },
         h('div', { class: 'bubble' }, 'Salut ! Tu viens samedi ? 😊', h('div', { class: 'meta' }, '10:42')),
         h('div', { class: 'bubble mine' }, 'Oui, avec plaisir !', h('div', { class: 'meta' }, '10:43 ✓✓'))),
-      h('p', { class: 'muted', style: 'font-size:13px;margin-top:10px' }, 'Messages, liste des discussions et zone d\'écriture. Réglage de ce téléphone seulement.'),
+      h('p', { class: 'muted', style: 'font-size:13px;margin-top:10px' }, 'Messages, liste des discussions et zone d\'écriture. Réglage de ce téléphone seulement.'
+        + ' 🔍 Astuce : dans une discussion, écarte deux doigts pour grossir le texte, pince-les pour le réduire.'),
+      canSpeak() ? h('label', { class: 'notif-opt' },
+        h('input', { type: 'checkbox', id: 'readAloudToggle', checked: readAloudBtn(), onchange: (e) => setReadAloudBtn(e.target.checked) }),
+        h('span', {}, '🔊 Bouton « Lire à voix haute » sur chaque message')) : null,
     ]);
   };
   modalRender();
@@ -2342,7 +2401,7 @@ async function openChat(key) {
   const c = convByKey(key);
   if (!c) return;
   const switching = state.active?.key !== key;
-  if (switching) { stopTyping(); saveActiveDraft(); }
+  if (switching) { stopTyping(); saveActiveDraft(); stopSpeaking(); }
   state.active = c;
   $('#chatEmpty').classList.add('hidden');
   $('#chatView').classList.remove('hidden');
@@ -2377,6 +2436,7 @@ async function openChat(key) {
 }
 
 function closeChat() {
+  stopSpeaking();
   stopTyping();
   saveActiveDraft();
   cancelRecording();
@@ -2454,6 +2514,9 @@ function renderMessages(scroll = true) {
         h('div', { class: 'meta' }, isPinned(m.id) ? h('span', { class: 'pin-mark', title: 'Message épinglé' }, '📌 ') : null,
           isStarred(m.id) ? h('span', { class: 'star-mark', title: 'Dans tes favoris' }, '⭐ ') : null,
           m.expiresAt ? h('span', { class: 'eph-mark', title: 'Message éphémère : disparaît le ' + new Date(m.expiresAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }, '⏱️ ') : null,
+          p.text && !statusReaction(p) && readAloudBtn() && canSpeak()
+            ? h('button', { type: 'button', class: 'speak-btn', title: 'Lire à voix haute', 'aria-label': 'Lire à voix haute', onclick: (e) => { e.stopPropagation(); speakMessage(m); } }, '🔊')
+            : null,
           p.edited ? h('span', { class: 'edited', title: m.edit?.at ? 'Modifié à ' + hhmm(m.edit.at) : 'Modifié' }, 'modifié ') : null, hhmm(m.at),
           mine ? h('span', { class: 'tick' + (read ? ' read' : ''), title: tickTitle(c, m, read) }, read ? ' ✓✓' : ' ✓') : null),
         pill), m));
@@ -2785,19 +2848,44 @@ let gal = null; // { c, items, done, tab, loading }
 // ---------- 🖼️ Fond d'écran de chaque discussion ----------
 // Gardé sur cet appareil seulement (IndexedDB) : une couleur toute prête, ou une photo à soi.
 // « * » = fond de toutes les discussions (une discussion peut avoir le sien par-dessus).
+// 🖼️ Motifs dessinés : un petit dessin SVG répété comme du papier peint
+const wallTile = (body, size = 80) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'>${body}</svg>`)}") 0 0 / ${size}px ${size}px repeat`;
+const STAR = "points='0,-6 1.8,-2.5 5.7,-1.9 2.9,0.9 3.5,4.9 0,3 -3.5,4.9 -2.9,0.9 -5.7,-1.9 -1.8,-2.5'";
+const HEART = "d='M0 2C0-2-6-2-6 2C-6 5-3 7 0 10C3 7 6 5 6 2C6-2 0-2 0 2Z'";
+// [id, nom, fond CSS, déjà sombre ? (pas assombri davantage le soir)]
 const WALLPAPERS = [
   ['sable', 'Sable', '#efe6d8'], ['menthe', 'Menthe', '#d5efe3'], ['ciel', 'Ciel', '#d4e5f7'], ['lavande', 'Lavande', '#e3dbf5'],
-  ['peche', 'Pêche', '#f8dccd'], ['nuit', 'Nuit', '#17222d'], ['foret', 'Forêt', 'linear-gradient(160deg, #1e3a2c, #356b50)'],
+  ['peche', 'Pêche', '#f8dccd'], ['nuit', 'Nuit', '#17222d', true], ['foret', 'Forêt', 'linear-gradient(160deg, #1e3a2c, #356b50)', true],
   ['soleil', 'Coucher de soleil', 'linear-gradient(160deg, #f7b267, #f4845f 55%, #c0505e)'],
+  ['etoiles', '✨ Étoiles', wallTile(`<g fill='#ffd166' opacity='.75'><polygon transform='translate(16 18)' ${STAR}/><polygon transform='translate(58 52) scale(.7)' ${STAR}/></g>`
+    + "<g fill='#fff' opacity='.6'><circle cx='42' cy='12' r='1.3'/><circle cx='20' cy='62' r='1.1'/><circle cx='70' cy='24' r='1'/><circle cx='36' cy='40' r='.9'/></g>") + ', #1b2a4a', true],
+  ['feuilles', '🍃 Feuilles', wallTile("<g fill='#7fb77e' opacity='.5'><ellipse cx='18' cy='20' rx='10' ry='4' transform='rotate(-35 18 20)'/><ellipse cx='60' cy='56' rx='10' ry='4' transform='rotate(30 60 56)'/><ellipse cx='64' cy='16' rx='6' ry='2.5' transform='rotate(60 64 16)'/><ellipse cx='20' cy='62' rx='6' ry='2.5' transform='rotate(-70 20 62)'/></g>") + ', #e3f1df'],
+  ['bulles', '🫧 Bulles', wallTile("<g fill='none' stroke='#fff' stroke-width='1.6' opacity='.85'><circle cx='16' cy='18' r='8'/><circle cx='56' cy='52' r='12'/><circle cx='63' cy='14' r='4'/><circle cx='22' cy='62' r='5'/></g>") + ', #cfe3f6'],
+  ['coeurs', '💗 Cœurs', wallTile(`<g fill='#e8798a' opacity='.45'><path transform='translate(18 16)' ${HEART}/><path transform='translate(58 50) scale(.8)' ${HEART}/></g>`) + ', #fbe3dc'],
 ];
 const convKey = (c) => c.key || (isGroup(c) ? 'g:' : 'u:') + c.id;
 const wallKey = (key) => `wall:${state.me.id}:${key}`;
 async function getWallpaper(key) {
   return (await idbGet(wallKey(key)).catch(() => null)) || (await idbGet(wallKey('*')).catch(() => null)) || null;
 }
+// 🎚️ Luminosité du fond, de -50 (plus sombre) à +50 (plus clair), sur cet appareil
+function wallLight() {
+  try { const v = Number(localStorage.getItem('wallLight')); return Number.isFinite(v) ? Math.max(-50, Math.min(50, Math.round(v))) : 0; } catch { return 0; }
+}
+function setWallLight(v) {
+  try { Number(v) ? localStorage.setItem('wallLight', String(v)) : localStorage.removeItem('wallLight'); } catch { /* stockage indisponible */ }
+}
+const veil = (rgb, a) => `linear-gradient(rgba(${rgb},${a.toFixed(2)}), rgba(${rgb},${a.toFixed(2)}))`;
 function wallCss(w) {
-  if (w?.photo) return `linear-gradient(rgba(0,0,0,.12), rgba(0,0,0,.12)), url("${w.photo}") center / cover no-repeat`;
-  return WALLPAPERS.find((x) => x[0] === w?.preset)?.[2] || '';
+  const preset = WALLPAPERS.find((x) => x[0] === w?.preset);
+  const base = w?.photo ? `url("${w.photo}") center / cover no-repeat` : preset?.[2];
+  if (!base) return '';
+  // 🌗 En mode sombre, le fond est assombri pour ne pas éblouir (sauf les fonds déjà sombres)
+  const dark = document.documentElement.dataset.theme === 'dark' && !preset?.[3];
+  const lum = wallLight();
+  const black = Math.min(0.85, (w.photo ? 0.12 : 0) + (dark ? (w.photo ? 0.33 : 0.45) : 0) + (lum < 0 ? -lum / 100 : 0));
+  const white = lum > 0 ? (lum / 100) * 0.9 : 0;
+  return [white ? veil('255,255,255', white) : null, black ? veil('0,0,0', black) : null, base].filter(Boolean).join(', ');
 }
 async function applyWallpaper(key) {
   const w = await getWallpaper(key);
@@ -2805,6 +2893,9 @@ async function applyWallpaper(key) {
   $('#messages').style.background = wallCss(w);
   $('#messages').classList.toggle('has-wall', !!wallCss(w));
 }
+// Passage clair ↔ sombre (réglage ou téléphone qui passe en mode nuit) : le fond suit
+new MutationObserver(() => { if (state.active) applyWallpaper(state.active.key); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 function wallpaperRow(c) {
   return h('button', { type: 'button', class: 'sheet-action', onclick: () => openWallpaper(c) }, "🖼️ Fond d'écran");
 }
@@ -2846,7 +2937,27 @@ async function openWallpaper(c) {
       current?.photo ? swatch('Ma photo', wallCss(current), current, true) : null),
     photo,
     c ? h('label', { class: 'notif-opt' }, all, h('span', {}, 'Pour toutes mes discussions')) : null,
+    current ? wallLightBox(current) : null,
   ]);
+}
+// 🎚️ Curseur de luminosité, avec un aperçu (le changement se voit tout de suite)
+function wallLightBox(w) {
+  const preview = h('div', { class: 'wall-preview', style: `background:${wallCss(w)}` },
+    h('div', { class: 'bubble' }, 'Salut ! Ça se lit bien ?', h('div', { class: 'meta' }, '10:42')),
+    h('div', { class: 'bubble mine' }, 'Oui, parfait 👍', h('div', { class: 'meta' }, '10:43 ✓✓')));
+  const range = h('input', {
+    type: 'range', id: 'wallLight', min: -50, max: 50, step: 5, value: wallLight(), 'aria-label': 'Luminosité du fond',
+    oninput: () => {
+      setWallLight(Number(range.value));
+      preview.style.background = wallCss(w);
+      if (state.active) applyWallpaper(state.active.key);
+    },
+  });
+  return h('div', { class: 'wall-light' },
+    h('h4', {}, '🎚️ Luminosité du fond'),
+    preview,
+    h('div', { class: 'wall-range' }, h('span', {}, '🌑 Plus sombre'), range, h('span', {}, '☀️ Plus clair')),
+    h('p', { class: 'muted', style: 'font-size:12px;margin:6px 0 0' }, '🌗 En mode sombre, le fond est aussi un peu assombri tout seul, pour ne pas éblouir le soir.'));
 }
 
 function galleryRow(c) {
@@ -3421,6 +3532,7 @@ function withActions(el, m) {
   });
   el.addEventListener('pointermove', (e) => {
     if (!start || e.pointerType === 'mouse') return;
+    if (pinch) { cancel(); resetSwipe(); start = null; return; } // 🔍 zoom à deux doigts : ni menu ni « répondre »
     const dx = e.clientX - start[0];
     const dy = e.clientY - start[1];
     if (timer && Math.hypot(dx, dy) > 10) cancel();
@@ -3487,6 +3599,9 @@ function openMessageActions(m) {
   }
   if (canEdit(m, p)) {
     actions.push(h('button', { type: 'button', class: 'sheet-action', onclick: () => openEdit(m) }, '✏️ Modifier'));
+  }
+  if (p.text && !m.deleted && !m.system && canSpeak()) {
+    actions.push(h('button', { type: 'button', class: 'sheet-action', id: 'msgSpeak', onclick: () => { closeModal(); speakMessage(m); } }, '🔊 Lire à voix haute'));
   }
   if (p.text && !m.deleted && navigator.clipboard) {
     actions.push(h('button', {

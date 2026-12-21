@@ -263,6 +263,36 @@ const rows = `[...document.querySelectorAll('#tab-chats .row:not(.archive-row) .
   await bl.ev(`setTextSize('xlarge'); 0`);
   await assert(await waitFor(bl, `document.documentElement.dataset.textSize === 'xlarge' && ${fsz('#messages .bubble')} === 21 && ${fsz('#msgInput')} === 21 && localStorage.getItem('textSize') === 'xlarge'`), '« Très grand » : messages et zone d\'écriture à 21 px');
   await shot(bl, 'home-14-tres-grand.png');
+  // 🔍 zoom avec deux doigts dans la discussion
+  await bl.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+  const mid = await bl.ev(`(() => { const r = $('#messages').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const pinchGesture = async (from, to) => {
+    const pts = (d) => [{ x: mid.x - d / 2, y: mid.y, id: 1 }, { x: mid.x + d / 2, y: mid.y, id: 2 }];
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pts(from) });
+    for (let i = 1; i <= 10; i++) { await bl.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pts(from + ((to - from) * i) / 10) }); await sleep(20); }
+    await bl.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await pinchGesture(200, 150);
+  await assert(await waitFor(bl, `getTextSize() === 'large' && ${fsz('#messages .bubble')} === 18 && $('#toast').textContent === '🔤 Taille du texte : grand'`), '🔍 pincer avec deux doigts : le texte passe de « Très grand » à « Grand »');
+  await pinchGesture(100, 300);
+  await assert(await waitFor(bl, `getTextSize() === 'xlarge' && ${fsz('#messages .bubble')} === 21`), '🔍 écarter les doigts : retour à « Très grand » (pas plus loin)');
+  await assert(await bl.ev(`!$('#modal') || $('#modal').classList.contains('hidden')`), 'le geste n\'ouvre pas le menu du message');
+  // 🗣️ lire un message à voix haute (voix du téléphone simulée)
+  await bl.ev(`window.__said = []; speechSynthesis.speak = (u) => { __said.push(u.text + '|' + u.lang); }; 0`);
+  await assert(await bl.ev(`!document.querySelector('#messages .speak-btn')`), 'par défaut, pas de bouton 🔊 dans les bulles');
+  await bl.ev(`openMessageActions(state.messages.find((m) => !m.system && m.from !== state.me.id)); 0`);
+  await assert(await waitFor(bl, `!!$('#msgSpeak')`), 'menu du message : « 🔊 Lire à voix haute »');
+  await bl.ev(`$('#msgSpeak').click(); 0`);
+  await assert(await waitFor(bl, `__said.length === 1 && /^\\w+ a écrit : Salut lena !\\|fr-FR$/.test(__said[0])`), 'le message est lu en français : « omar a écrit : Salut lena ! »');
+  await bl.ev(`openTextSize(); 0`);
+  await waitFor(bl, `!!$('#readAloudToggle')`);
+  await bl.ev(`$('#readAloudToggle').click(); closeModal(); 0`);
+  await assert(await waitFor(bl, `localStorage.getItem('readAloud') === '1' && !!document.querySelector('#messages .bubble .speak-btn')`), 'option « 🔊 sur chaque message » : le bouton apparaît dans les bulles');
+  await bl.ev(`document.querySelector('#messages .bubble .speak-btn').click(); 0`);
+  await assert(await waitFor(bl, `__said.length === 2`), 'appui sur 🔊 : le message est lu');
+  await shot(bl, 'home-15-voix-haute.png');
+  await bl.ev(`setReadAloudBtn(false); 0`);
+  await assert(await waitFor(bl, `!document.querySelector('#messages .speak-btn')`), 'option désactivée : plus de bouton 🔊');
   await bl.ev(`closeChat(); setTextSize('small'); 0`);
   await assert(await bl.ev(`${fsz('#tab-chats .row:not(.archive-row) .name')} < 14`), '« Petit » : texte plus petit');
   await bl.ev(`setTextSize('normal'); 0`);
