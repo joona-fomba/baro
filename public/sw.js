@@ -7,7 +7,9 @@
 // au lieu d'une page blanche, puis se connecte dès que le serveur est réveillé.
 // On essaie TOUJOURS le réseau d'abord : la copie ne sert que si le réseau est lent ou absent.
 const SHELL_CACHE = 'baro-shell-v1';
-const SHELL = ['/', '/style.css', '/app.js', '/theme.js', '/socket.io/socket.io.js', '/manifest.webmanifest', '/icon.svg'];
+const SHELL = ['/', '/style.css', '/app.js', '/theme.js', '/i18n.js', '/socket.io/socket.io.js', '/manifest.webmanifest', '/icon.svg'];
+// 🌍 Traductions (_t, _tr, _tx) ; le dictionnaire de la langue choisie est chargé au moment de la notification
+importScripts('/i18n.js');
 const NETWORK_WAIT = 4000; // au-delà, on affiche la copie (le réseau continue en fond pour la mettre à jour)
 
 self.addEventListener('install', (event) => {
@@ -28,6 +30,7 @@ function shellKey(request) {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || request.method !== 'GET') return null;
   if (request.mode === 'navigate') return url.pathname === '/' || url.pathname === '/index.html' ? '/' : null;
+  if (/^\/i18n\/[a-z]{2}\.js$/.test(url.pathname)) return url.pathname; // 🌍 dictionnaire de la langue choisie
   return SHELL.includes(url.pathname) && url.pathname !== '/' ? url.pathname : null;
 }
 
@@ -97,9 +100,9 @@ async function decryptPush(data) {
   if (body.rx || body.ex) return null; // (réaction, modification : on garde le texte neutre)
   let t = typeof body.t === 'string' ? body.t.replace(/\s+/g, ' ').trim() : '';
   const name = typeof body.a?.n === 'string' ? body.a.n.replace(/[\u0000-\u001f]/g, '').slice(0, 80) : '';
-  if (body.a?.k === 'file') t = `📄 ${name || 'Document'}${t ? ' — ' + t : ''}`;
+  if (body.a?.k === 'file') t = `📄 ${name || _t('Document')}${t ? ' — ' + t : ''}`;
   else if (body.a?.k === 'video') t = t ? '🎬 ' + t : '';
-  else if (data.ph) t = '📷 ' + (t || 'Photo');
+  else if (data.ph) t = '📷 ' + (t || _t('Photo'));
   if (!t) return null; // vocal, position, sondage… : l'aperçu du serveur suffit (🎤, 📍, 📊)
   t = t.slice(0, 300);
   return data.who ? `${data.mention ? '📣 ' : ''}${data.who} : ${t}` : t;
@@ -114,6 +117,26 @@ async function setBadge(n) {
   } catch { /* pas pris en charge */ }
 }
 
+// 🌍 Langue choisie dans l'appli (rangée par Baro dans IndexedDB) et son dictionnaire (copie gardée pour hors connexion)
+async function loadLang() {
+  const lang = (await idbGet('lang')) || 'fr';
+  if (lang === BARO_LANG && (lang === 'fr' || Object.keys(I18N).length)) return;
+  BARO_LANG = lang;
+  I18N = {};
+  _txPatterns = null;
+  if (lang === 'fr' || !/^[a-z]{2}$/.test(lang)) return;
+  const url = `/i18n/${lang}.js`;
+  try {
+    const cache = await caches.open(SHELL_CACHE);
+    let res = await fetch(url).catch(() => null);
+    if (res?.ok) cache.put(url, res.clone()).catch(() => {});
+    else res = await cache.match(url);
+    if (!res) return;
+    const txt = await res.text();
+    I18N = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
+  } catch { I18N = {}; /* pas de dictionnaire : notifications en français */ }
+}
+
 self.addEventListener('push', (event) => {  let data = {};
   try {
     data = event.data ? event.data.json() : {};
@@ -121,15 +144,16 @@ self.addEventListener('push', (event) => {  let data = {};
     data = { body: event.data ? event.data.text() : '' };
   }
   event.waitUntil((async () => {
+    await loadLang();
     const prefs = data.to ? await idbGet('notif:' + data.to) : null;
-    let body = data.body || '';
+    let body = _tx(data.body || ''); // (texte du serveur, en français : traduit)
     if (data.e && prefs?.preview !== false) {
       try { body = (await decryptPush(data)) || body; } catch { /* pas pu déchiffrer : texte neutre */ }
     }
     const quiet = quietNow(prefs);
     await setBadge(data.n); // 🔴 nombre de messages non lus sur l'icône de Baro
     // Plusieurs messages non lus dans la même discussion : « omar (3 messages) »
-    const title = (data.title || 'Baro') + (data.msg && data.cn > 1 ? ` (${data.cn > 999 ? '999+' : data.cn} messages)` : '');
+    const title = _tx(data.title || 'Baro') + (data.msg && data.cn > 1 ? _tr` (${data.cn > 999 ? '999+' : data.cn} messages)` : '');
     return self.registration.showNotification(title, {
       body,
       tag: data.tag, // une seule notification par conversation, remplacée à chaque nouveau message
@@ -140,8 +164,8 @@ self.addEventListener('push', (event) => {  let data = {};
       icon: data.icon || undefined,
       data: { url: data.url || '/', read: data.read, cb: data.cb, key: data.tag, n: data.n, cn: data.cn },
       // Message : deux boutons sous la notification ; appel manqué : « 📞 Rappeler » et « 💬 Message »
-      actions: data.msg ? [{ action: 'reply', title: '↩️ Répondre' }, ...(data.read ? [{ action: 'read', title: '✅ Marquer comme lu' }] : [])]
-        : data.cb ? [{ action: 'callback', title: '📞 Rappeler' }, { action: 'reply', title: '💬 Message' }] : [],
+      actions: data.msg ? [{ action: 'reply', title: _t('↩️ Répondre') }, ...(data.read ? [{ action: 'read', title: _t('✅ Marquer comme lu') }] : [])]
+        : data.cb ? [{ action: 'callback', title: _t('📞 Rappeler') }, { action: 'reply', title: _t('💬 Message') }] : [],
     });
   })());
 });
