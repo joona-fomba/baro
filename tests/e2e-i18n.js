@@ -105,6 +105,15 @@ const switchLang = async (br, code) => {
   await assert(await waitFor(br, `document.documentElement.lang === 'en' && ${authShown}`, 15000), 'clic sur « English » : la page se recharge en anglais');
   const auth = await br.ev(`({ sub: $('#authSubmit').textContent, tag: $('.auth-card .muted').textContent, segs: [...document.querySelectorAll('.seg button')].map((b) => b.textContent), ph: $('#authForm [name=password]').placeholder })`);
   await assert(auth.sub === 'Log in' && auth.tag === 'Chat, share and call your friends.' && auth.segs.join('/') === 'Log in/Sign up' && auth.ph === 'Password', `écran de connexion en anglais (${JSON.stringify(auth)})`);
+  // 🎙️ Aide à écouter sur l'écran de connexion
+  const stubSpeak = `window.__spoken = []; speechSynthesis.speak = (u) => __spoken.push({ text: u.text, lang: u.lang }); 0`;
+  const lastSpoken = `__spoken.length ? __spoken[__spoken.length - 1] : null`;
+  await br.ev(stubSpeak);
+  await assert(await br.ev(`$('#helpAuth')?.textContent === '🔊 Listen to help'`), 'écran de connexion : bouton « 🔊 Listen to help »');
+  await shot(br, 'langue-en-connexion.png');
+  await br.ev(`$('#helpAuth').click(); 0`);
+  const spAuth = await br.ev(lastSpoken);
+  await assert(spAuth && spAuth.text.startsWith('Welcome to Baro!') && spAuth.text.includes('Sign up') && spAuth.lang === 'en-GB' && !/🔊|“/.test(spAuth.text), `l'aide est lue en anglais (${spAuth && spAuth.text.slice(0, 60)}…)`);
   // Erreur venue du serveur (en français) → traduite
   await br.ev(`$('#authForm [name=username]').value = 'lena'; $('#authForm [name=password]').value = 'mauvais'; $('#authSubmit').click(); 0`);
   await assert(await waitFor(br, `$('#authError').textContent === 'Incorrect username or password'`), `erreur du serveur traduite (« ${await br.ev(`$('#authError').textContent`)} »)`);
@@ -118,6 +127,9 @@ const switchLang = async (br, code) => {
   await assert(await br.ev(title) === '⚙️ Settings', 'titre « ⚙️ Settings »');
   const listEn = await settingsList(br);
   await assert(listEn[0] === '🌍 Language: English' && listEn.includes('🚪 Log out') && !listEn.some((t) => /Paramètres|Se déconnecter|Taille du texte|Supprimer/.test(t)), `paramètres en anglais (${listEn.join(' / ')})`);
+  await br.ev(stubSpeak);
+  await br.ev(`$('#helpSettings').click(); 0`);
+  await assert((await br.ev(lastSpoken))?.text.startsWith('Here, you set up Baro.'), 'Paramètres : 🔊 lit l\'aide des paramètres');
   await shot(br, 'langue-en.png');
   await br.ev(`closeModal(); 0`);
   // Date du jour dans la langue
@@ -159,6 +171,12 @@ const switchLang = async (br, code) => {
     await assert(t === settingsTitle && list[0].endsWith(name) && !list.some((x) => /Paramètres|Se déconnecter/.test(x)), `${name} : paramètres traduits (${t} — ${list.join(' / ')})`);
     await shot(br, `langue-${code}.png`);
     await br.ev(`closeModal(); 0`);
+    // 🎙️ 🔊 en haut de l'écran principal : voix française, orthographe adaptée (ɛ → è, ɲ → gn, u → ou…)
+    await br.ev(stubSpeak);
+    await br.ev(`$('#helpHomeBtn').click(); 0`);
+    const sp = await br.ev(lastSpoken);
+    const expected = code === 'bm' ? 'Baro filè nin yé. Dougouma, yoro nani bè yén. Barow' : 'Baro a ngui ni. Tchi souf, am na gnènti';
+    await assert(sp && sp.text.startsWith(expected) && sp.lang === 'fr-FR' && !/[ɛɔɲŋëñ]/.test(sp.text), `${name} : aide lue par la voix française, orthographe adaptée (${sp && sp.text.slice(0, 70)}…)`);
   }
 
   // ---- Retour au français ----

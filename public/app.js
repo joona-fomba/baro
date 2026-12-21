@@ -1091,6 +1091,44 @@ function speakMessage(m) {
   toast(_t('🔊 Lecture… (appuie encore sur 🔊 pour arrêter)'));
 }
 
+// 🎙️ Aide à écouter (pour qui lit difficilement) : écran de connexion, écran principal, Paramètres.
+// Voix de synthèse du téléphone. Pas de voix bambara ou wolof : la voix française lit le texte,
+// avec l'orthographe adaptée pour qu'elle prononce mieux (ɛ → è, u → ou, c → tch…).
+const HELP = {
+  auth: () => _t("Bienvenue sur Baro ! Si tu es nouveau, touche « Inscription ». Écris un pseudo, c'est ton nom dans Baro, puis un mot de passe secret. Si une petite case apparaît, coche-la. Puis touche le grand bouton en bas. Si tu as déjà un compte, écris ton pseudo et ton mot de passe, puis touche « Se connecter »."),
+  home: () => _t("Voici Baro. En bas, il y a quatre onglets. Discussions : tes messages. Appels : tes appels. Statuts : les photos et vidéos de tes amis. Amis : pour chercher et ajouter des amis. Le bouton rond avec le signe plus sert à commencer une discussion. Le bouton avec trois points, en haut, ouvre le menu et les paramètres."),
+  settings: () => _t("Ici, tu règles Baro. Langue : choisir la langue de Baro. Taille du texte : écrire plus gros. Notifications : être prévenu des nouveaux messages. Se déconnecter : quitter ton compte sur ce téléphone."),
+};
+function speakable(s, lang) {
+  s = s.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/[«»“”]/g, '');
+  if (lang !== 'bm' && lang !== 'wo') return s;
+  const map = lang === 'bm'
+    ? { e: 'é', E: 'É', ɛ: 'è', Ɛ: 'È', ɔ: 'o', Ɔ: 'O', ɲ: 'gn', Ɲ: 'Gn', ŋ: 'ng', u: 'ou', U: 'Ou', c: 'tch', C: 'Tch', j: 'dj', J: 'Dj' }
+    : { e: 'è', E: 'È', ë: 'eu', à: 'a', ó: 'o', ñ: 'gn', Ñ: 'Gn', ŋ: 'ng', u: 'ou', U: 'Ou', c: 'tch', C: 'Tch', j: 'dj', J: 'Dj', x: 'r', X: 'R', q: 'k', Q: 'K' };
+  return [...s.replace(/([aeiouɛɔëéó])\1/gi, '$1')].map((ch) => map[ch] ?? ch).join('') // (voyelle longue « aa » : lue « a »)
+    .replace(/g(?=[eéèi])/g, 'gu')
+    .replace(/([aeiouéèy])s(?=[aeiouéèy])/gi, '$1ss');
+}
+let helpSpeaking = null;
+function speakHelp(which) {
+  if (!canSpeak()) return toast(_t('La lecture à voix haute ne marche pas sur cet appareil'));
+  if (helpSpeaking === which && (speechSynthesis.speaking || speechSynthesis.pending)) { helpSpeaking = null; return speechSynthesis.cancel(); }
+  stopSpeaking();
+  const voices = speechSynthesis.getVoices();
+  const want = SPEECH_LANG.slice(0, 2).toLowerCase();
+  // (texte d'aide public : une voix « en ligne » est permise ici)
+  const voice = voices.find((v) => v.lang?.toLowerCase().startsWith(want) && v.localService) || voices.find((v) => v.lang?.toLowerCase().startsWith(want));
+  if (voices.length && !voice) toast(_t("Pas de voix dans cette langue sur ce téléphone : installe-la dans les réglages du téléphone (Synthèse vocale)"));
+  const u = new SpeechSynthesisUtterance(speakable(HELP[which](), BARO_LANG));
+  u.lang = SPEECH_LANG;
+  u.rate = 0.9;
+  if (voice) u.voice = voice;
+  u.onend = u.onerror = () => { if (helpSpeaking === which) helpSpeaking = null; };
+  helpSpeaking = which;
+  speechSynthesis.speak(u);
+}
+const helpBtn = (which, id) => h('button', { type: 'button', id, class: 'help-btn', 'aria-label': _t("🔊 Écouter l'aide"), onclick: () => speakHelp(which) }, _t("🔊 Écouter l'aide"));
+
 // 🌍 Langue de Baro (sur cet appareil). Le nom de chaque langue est écrit dans cette langue.
 function openLanguage() {
   modalRender = null;
@@ -1109,6 +1147,9 @@ $('.auth-card')?.append(h('p', { class: 'auth-langs' }, '🌍 ',
   ...BARO_LANGS.flatMap(([code, name], i) => [i ? ' · ' : null,
     code === BARO_LANG ? h('b', { lang: code }, name)
       : h('a', { href: '#', id: 'authLang-' + code, lang: code, onclick: (e) => { e.preventDefault(); setLang(code); location.reload(); } }, name)])));
+// 🎙️ Aide à écouter : sous « Discute, partage… » sur l'écran de connexion, et 🔊 en haut de l'écran principal
+$('.auth-card .muted')?.after(helpBtn('auth', 'helpAuth'));
+$('#menuBtn').before(h('button', { type: 'button', id: 'helpHomeBtn', class: 'icon-btn', title: _t("🔊 Écouter l'aide"), 'aria-label': _t("🔊 Écouter l'aide"), onclick: () => speakHelp('home') }, '🔊'));
 
 function openTextSize() {
   modalRender = () => {
@@ -1491,7 +1532,7 @@ function openSettings() {
     type: 'button', id, class: cls,
     onclick: () => { closeModal(); action(); },
   }, label);
-  showModal(_t('⚙️ Paramètres'), [h('div', { class: 'settings-list' },
+  showModal(_t('⚙️ Paramètres'), [helpBtn('settings', 'helpSettings'), h('div', { class: 'settings-list' },
     item('langBtn', _t('🌍 Langue : ') + BARO_LANG_INFO[1], openLanguage),
     item('phoneBtn', _t('📱 Ouvrir sur mon téléphone'), openPhone),
     item('testCallsBtn', _t('📶 Tester les appels'), () => testCalls()),
